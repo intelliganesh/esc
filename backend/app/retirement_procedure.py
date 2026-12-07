@@ -124,8 +124,9 @@ def _format_values(values: tuple[str, ...], layout: list["MappingRow"]) -> tuple
     for index, mapping in enumerate(layout):
         name = mapping.format.strip()
         value = _clean_name_value(values[index], mapping)
-        if not value.strip() and mapping.defaultValue:
-            value = mapping.defaultValue
+        default_value = mapping.defaultValue.strip()
+        if not value.strip() and default_value:
+            value = default_value
         if name in SSN_FORMATS:
             formatted[index] = _format_value(value.strip(), mapping)
             continue
