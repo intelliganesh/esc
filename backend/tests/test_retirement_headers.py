@@ -6,9 +6,10 @@ from unittest.mock import patch
 from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.retirement_headers import aligned_detail_layout
 from app.retirement_procedure import ProcedureResultSet, ProcedureSource, build_procedure_report_files
 from app.retirement_results import InvalidRun
-from app.routers.retirement_builder import RetirementBuilderJob
+from app.routers.retirement_builder import MappingRow, RetirementBuilderJob
 
 
 FORMATS = (("CSV", ",", ".csv"), ("PIPE", "|", ".txt"), ("SEMICOLON", ";", ".txt"),
@@ -57,7 +58,143 @@ def build(job, source, delimiter=",", mode="DETAIL_ALIGNED"):
         return build_procedure_report_files(job, source, delimiter)
 
 
+def blank_literal_fixture(file_format="CSV"):
+    width = "8" if file_format == "FIXED" else "0"
+    job = RetirementBuilderJob.model_validate({
+        "id": 41,
+        "general": {"fileName": "Job41", "fileFormat": file_format, "outputFileNameFormat": "FILENAME"},
+        "mapping": {"includeHeader": True, "rows": [
+            {"field": "Employee", "mappingColumn": "employeeid", "recordType": "D", "colSeqNo": 1, "length": width},
+            *[{
+                "field": label, "mappingColumn": "Default", "defaultValue": " ",
+                "recordType": "D", "colSeqNo": index, "length": width,
+            } for index, label in enumerate(("ERPS", "EEVND", "EERC"), start=2)],
+            {"field": "Amount", "mappingColumn": "amount", "recordType": "D", "colSeqNo": 5, "length": width},
+        ]},
+        "queryConfiguration": [
+            {"recttype": "H", "query": "SELECT valid_flag,retnum,sort1,'STALE'"},
+            {"recttype": "D", "query": (
+                'SELECT valid_flag,retnum,paydate AS sort1, employeeid AS "CEmployee", '
+                "'' AS \"CERPS\", '' AS \"CEEVND\", '' AS \"CEERC\", amount AS \"CAmount\""
+            )},
+            {"recttype": "T", "query": "SELECT DISTINCT valid_flag,retnum,'01/01/1900' AS sort1"},
+        ],
+    })
+    source = ProcedureSource((
+        ProcedureResultSet((*METADATA, ""), (("1", "000041", "1900-01-01", "STALE"),)),
+        ProcedureResultSet(
+            (*METADATA, "CEmployee", "CERPS", "CEEVND", "CEERC", "CAmount"),
+            (("1", "000041", "2026-12-02", "E41", "", "", "", "12.50"),),
+        ),
+        ProcedureResultSet(METADATA, (("1", "000041", "1900-01-01"),)),
+    ))
+    return job, source
+
+
 class DetailAlignedHeaderTests(TestCase):
+    def test_job41_three_blank_literals_use_mapping_labels_in_csv_and_fixed(self):
+        for file_format, delimiter in (("CSV", ","), ("FIXED", " ")):
+            with self.subTest(file_format=file_format):
+                job, source = blank_literal_fixture(file_format)
+                report, = build(job, source, delimiter)
+                if file_format == "CSV":
+                    rows = list(csv.reader(StringIO(report.csv), delimiter=delimiter))
+                    self.assertEqual(rows[0], ["Employee", "ERPS", "EEVND", "EERC", "Amount"])
+                    self.assertEqual(rows[1], ["E41", " ", " ", " ", "12.50"])
+                else:
+                    lines = report.csv.splitlines()
+                    rows = [[line[start:start + 8].rstrip() for start in range(0, 40, 8)] for line in lines]
+                    self.assertEqual(rows[0], ["Employee", "ERPS", "EEVND", "EERC", "Amount"])
+                    self.assertEqual(rows[1], ["E41", "", "", "", "12.50"])
+
+    def test_blank_literal_with_single_space_is_supported(self):
+        maps = [MappingRow(field="Spacer", mappingColumn="Default", defaultValue=" ", recordType="D")]
+        layout = aligned_detail_layout(
+            (*METADATA, "SpacerAlias"), maps,
+            "SELECT valid_flag,retnum,sort1,' ' AS SpacerAlias",
+        )
+        self.assertEqual([row.field for row in layout], ["Spacer"])
+
+    def test_blank_literal_fallback_is_independent_per_dataset_group(self):
+        for dataset, source_name in ((1, "first_source"), (2, "second_source")):
+            with self.subTest(dataset=dataset):
+                maps = [
+                    MappingRow(field=f"Source{dataset}", mappingColumn=source_name, recordType="D",
+                               dataSetNo=dataset, colSeqNo=1),
+                    MappingRow(field=f"Blank{dataset}", mappingColumn="Default", defaultValue=" ",
+                               recordType="D", dataSetNo=dataset, colSeqNo=2),
+                ]
+                layout = aligned_detail_layout(
+                    (*METADATA, f"Alias{dataset}", f"BlankAlias{dataset}"), maps,
+                    f'SELECT valid_flag,retnum,sort1,{source_name} AS Alias{dataset},'
+                    f"'' AS BlankAlias{dataset}",
+                )
+                self.assertEqual([row.field for row in layout], [f"Source{dataset}", f"Blank{dataset}"])
+
+    def test_fallback_rejects_nonblank_unknown_source_column_count_and_malformed_sql(self):
+        mapping = MappingRow(field="Output", mappingColumn="Default", defaultValue=" ", recordType="D")
+        cases = (
+            ((*METADATA, "Unknown"), [mapping], "SELECT valid_flag,retnum,sort1,unmapped"),
+            ((*METADATA, "BlankAlias"), [mapping], "SELECT valid_flag,retnum,sort1,CAST('' AS varchar(1)) AS BlankAlias"),
+            ((*METADATA,), [mapping], "SELECT valid_flag,retnum,sort1,''"),
+            ((*METADATA, ""), [mapping], "SELECT unsupported"),
+        )
+        for columns, mappings, query in cases:
+            with self.subTest(query=query), self.assertRaises(InvalidRun):
+                aligned_detail_layout(columns, mappings, query)
+
+    def test_fallback_rejects_source_backed_mapping(self):
+        maps = [MappingRow(field="Output", mappingColumn="real_source", recordType="D")]
+        with self.assertRaisesRegex(InvalidRun, "Cannot unambiguously match"):
+            aligned_detail_layout((*METADATA, "UnknownAlias"), maps,
+                                  "SELECT valid_flag,retnum,sort1,'' AS UnknownAlias")
+
+    def test_fallback_rejects_nonempty_matches_that_exclude_its_position(self):
+        maps = [
+            MappingRow(field="First", mappingColumn="Default", defaultValue="", recordType="D"),
+            MappingRow(field="Middle", mappingColumn="Default", defaultValue=" ", recordType="D"),
+            MappingRow(field="Third", mappingColumn="Default", defaultValue="", recordType="D"),
+        ]
+        columns = (*METADATA, "First", "", "Third")
+        query = "SELECT valid_flag,retnum,sort1,'' AS First,'' ,'' AS Third"
+        with self.assertRaisesRegex(InvalidRun, "Cannot unambiguously match Detail column 2"):
+            aligned_detail_layout(columns, maps, query)
+
+    def test_fallback_rejects_reused_mapping_alias_conflict_and_out_of_order_matches(self):
+        reused_maps = [
+            MappingRow(field="A", mappingColumn="source_a", recordType="D"),
+            MappingRow(field="B", mappingColumn="source_b", recordType="D"),
+            MappingRow(field="C", mappingColumn="Default", defaultValue=" ", recordType="D"),
+        ]
+        repeated_query = (
+            'SELECT valid_flag,retnum,sort1,source_a AS "A",source_a AS "A",'
+            "'' AS C"
+        )
+        with self.assertRaisesRegex(InvalidRun, "Cannot unambiguously match"):
+            aligned_detail_layout((*METADATA, "A", "A", "C"), reused_maps, repeated_query)
+
+        job, source = blank_literal_fixture()
+        detail = source.result_sets[1]
+        conflicting = ProcedureSource((source.result_sets[0], ProcedureResultSet(
+            (*METADATA, "CEmployee", "WRONG", "CEEVND", "CEERC", "CAmount"), detail.rows,
+        ), source.result_sets[2]))
+        with self.assertRaisesRegex(InvalidRun, "disagree with the saved query aliases"):
+            build(job, conflicting)
+
+        reordered_maps = [
+            MappingRow(field="A", mappingColumn="source_a", recordType="D"),
+            MappingRow(field="Blank", mappingColumn="Default", defaultValue=" ", recordType="D"),
+            MappingRow(field="B", mappingColumn="source_b", recordType="D"),
+            MappingRow(field="C", mappingColumn="source_c", recordType="D"),
+        ]
+        reordered_query = (
+            'SELECT valid_flag,retnum,sort1,source_a AS "A",'
+            "'' AS BlankAlias,"
+            'source_c AS "C",source_b AS "B"'
+        )
+        with self.assertRaisesRegex(InvalidRun, "Cannot unambiguously match Detail column 3"):
+            aligned_detail_layout((*METADATA, "A", "BlankAlias", "C", "B"), reordered_maps, reordered_query)
+
     def test_actual_detail_order_drives_header_and_formatting_in_all_formats_and_names(self):
         names = ("FILENAME", "CLIENT", "PAYDAY", "FILENAME_CLIENT", "FILENAME_PAYDAY", "CLIENT_PAYDAY", "FILENAME_CLIENT_PAYDAY")
         for file_format, delimiter, extension in FORMATS:

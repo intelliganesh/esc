@@ -2,6 +2,7 @@ import csv
 from datetime import datetime
 from io import StringIO
 import json
+import logging
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Literal
@@ -23,6 +24,8 @@ from app.retirement_results import (
 if TYPE_CHECKING:
     from app.routers.retirement_builder import QueryConfigurationRow, RetirementBuilderJob, RetirementBuilderJobInput
 
+
+logger = logging.getLogger(__name__)
 
 PAYROLL_QUERY_TYPE = "PAYROLL"
 PAYROLL_RECORD_TYPES = ("H", "D", "T")
@@ -215,15 +218,18 @@ def load_payroll_source(
     row_count = 0
     size_check = StringIO(newline="")
     size_writer = csv.writer(size_check)
+    stage = "execute"
     try:
         with database_cursor(connection, get_settings().scheduler_db_timeout_seconds) as cursor:
             # The procedure's client_id parameter identifies the report job, not a subscribed client.
             cursor.execute(payroll_report_query(job, for_run=True), job.id, date_range.start, date_range.end, run_type)
             while True:
+                stage = f"inspect result set {len(result_sets) + 1}"
                 if cursor.description is not None:
                     columns = tuple(str(column[0] or "") for column in cursor.description)
                     rows = []
                     size_writer.writerow(columns)
+                    stage = f"fetch result set {len(result_sets) + 1}"
                     for row in cursor:
                         row_count += 1
                         if row_count > MAX_ROWS:
@@ -242,9 +248,16 @@ def load_payroll_source(
                     result_sets.append(ProcedureResultSet(columns, tuple(rows)))
                 # Advance through every result set and trailing statements. In the
                 # supplied procedure, history is written after its last SELECT.
+                stage = f"advance after result set {len(result_sets)}"
                 if not cursor.nextset():
                     break
     except pyodbc.Error as exc:
+        logger.exception(
+            "Retirement Builder procedure read failed for job %s at stage %s "
+            "(dates %s through %s, run_type=%s); pyodbc args=%r",
+            job.id, stage, date_range.start, date_range.end, run_type, exc.args,
+            extra={"job_id": job.id},
+        )
         raise InvalidRun("The Company Payroll Report could not be read from the database.") from exc
 
     if not result_sets:
