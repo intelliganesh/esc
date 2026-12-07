@@ -1,11 +1,11 @@
 <service>
-  <id>ESCAppBackend</id>
-  <name>ESC App Backend</name>
+  <id>ESCBackend</id>
+  <name>ESC Backend</name>
   <description>FastAPI backend and report scheduler for Scheduler App</description>
 
-  <executable>C:\Program Files\ECS\backend\.venv\Scripts\python.exe</executable>
+  <executable>C:\Users\User-1\Desktop\projects\ecs\backend\.venv\Scripts\python.exe</executable>
   <arguments>-m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1</arguments>
-  <workingdirectory>C:\Program Files\ECS\backend</workingdirectory>
+  <workingdirectory>C:\Users\User-1\Desktop\projects\ecs\backend</workingdirectory>
 
   <env name="PYTHONUNBUFFERED" value="1" />
 
@@ -17,7 +17,7 @@
   <onfailure action="restart" delay="10 sec" />
   <resetfailure>1 hour</resetfailure>
 
-  <logpath>C:\ProgramData\ECS\logs</logpath>
+  <logpath>C:\Users\User-1\Desktop\projects\ecs\logs</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>8</keepFiles>
