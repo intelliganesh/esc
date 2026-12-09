@@ -1,12 +1,20 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
-import { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChangeEvent, FormEvent, Fragment, KeyboardEvent as ReactKeyboardEvent, ReactNode, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ChevronRight, CircleDot, Layers, Plus, Settings, Trash2, X } from 'lucide-react'
+import { ChevronRight, Layers, Plus, Settings, Trash2, X } from 'lucide-react'
 import { writeFile } from 'xlsx'
 import { payrollMappingWorkbook } from './payrollBuilder'
 import { ProcessValidator } from './ProcessValidatorScreen'
+import { BenefitsReconcile } from './BenefitsReconcile'
+import { BenefitsProcessScreen } from './BenefitsProcessScreen'
+import { FileUploadCard } from './FileUploadCard'
+import { Nys45Form } from './Nys45Form'
+import { SwipeClockCrosswalk } from './SwipeClockCrosswalk'
+import { AppShell } from './AppShell'
+import { RouteRedirect } from './routing'
+import { navigation, navigationLabel, paths as menuPaths, retirementAddPaths, retirementEditPaths, type BuilderScreen as Screen } from './navigation'
 import {
   configuredFileFormat, conditionValueError, createJobListRequestGuard, displayJobStatus, displayScheduledJobStatus, displayRunTime, emailAddresses, generalFieldErrors, manualRunDateHelp,
   excelDownloadFileName, isExcelFile, mappingColumnType, pasteEmailText, readExcelMappings, reportEmailMessage, reportMimeType, reportWorkbook,
@@ -14,12 +22,10 @@ import {
   type ConditionValueType, type ReportEmailDelivery, type SortingPriorityRow,
 } from './retirementBuilder'
 
-type Screen = 'dashboard' | 'general' | 'schedule' | 'mapping' | 'subscriptions' | 'wage-mappings' | 'placeholder'
 type ReportSource = 'csv' | 'companyPayroll'
 type BuilderKind = 'retirement-builder' | 'payroll-builder'
 type WageMapping = { clientId: number; wageColumn: string; payCode: string; searchWord: string }
 const BuilderContext = createContext<{ kind: BuilderKind; api: string; title: string }>({ kind: 'retirement-builder', api: '/api/v1/retirement-builder', title: 'Retirement Builder' })
-type SideIcon = 'edit' | 'file' | 'copy'
 type MappingRow = { dataSetNo?: number; colSeqNo?: number; id: number; field: string; startPosition: string; length: string; recordType: string; defaultValue: string; mapping: string; format: string }
 type ApiMappingRow = { dataSetNo?: number; colSeqNo?: number; field?: string; startPosition?: string; length?: string; recordType?: string; defaultValue?: string; mappingColumn?: string; format?: string }
 type ScheduleValues = { startDate: string; buildFrequency: string; hour: string; minute: string; meridiem: string; week: string }
@@ -40,9 +46,13 @@ type JobRun = JobRunFile & {
 type RetirementBuilderApiJob = { id: number; scheduledStatus?: { generation: string; delivery?: string | null }; wageMappings?: WageMapping[]; grouping?: string[]; general?: { fileName?: string; fileFormat?: string; description?: string; outputFileNameFormat?: string; enable?: boolean; storeResultsToTable?: boolean; selectedFile?: string; reportSource?: ReportSource }; schedule?: { startDate?: string | null; startDateTime?: string | null; week?: string; hour?: string; minute?: string; meridiem?: string; buildFrequency?: string }; mapping?: { includeHeader?: boolean; rows?: ApiMappingRow[] }; subscriptions?: { mergeFiles?: boolean; rows?: ApiSubscription[] }; fileSettings?: { sortingOrder?: Partial<SortingRow>[]; conditionalStatements?: Partial<ConditionalRow>[] }; jobid?: number; jobfilename?: string; jobdesc?: string; filetype?: string; isEnabled?: boolean | number; ismerge?: boolean; runday?: string; runtime?: string; ScheduleType?: string; joblastmodified?: string | null; joblastrun?: string | null; Job_Last_Status?: string | null }
 type RetirementBuilderOptions = { wageColumns?: Array<{ value: string; label: string }>; groupingOptions?: Array<{ value: string; label: string }>; fileFormats: string[]; outputFileNameFormats: Array<{ label: string; value: string }>; buildFrequencies: string[]; hours: string[]; minutes: string[]; meridiems: string[]; weekDays: string[]; recordTypes: string[]; comparisonOperators: string[]; mappingColumns: string[]; payrollMappingColumns: string[]; payrollMappingColumnKeys: string[]; mappingColumnLabels: Record<string, string>; payrollCompanies: Record<string, string>; mappingColumnTypes: Record<string, string>; mappingFormatsByType: Record<string, string[]>; mappingFormatLabels: Record<string, string> }
 
-const navigation: [SideIcon, string][] = [['edit', 'Benefits'], ['file', 'Mass Mutual Files'], ['copy', 'Process Validator'], ['copy', 'Retirement Builder'], ['edit', 'Prism'], ['copy', 'Services'], ['copy', 'Swipe Clock'], ['copy', 'Payroll Builder'], ['copy', 'NYS-45'], ['copy', 'Reports']]
-const menuPaths: Record<string, string> = { 'Retirement Builder': '/retirement-builder', Benefits: '/benefits', 'Mass Mutual Files': '/mass-mutual-files', 'Process Validator': '/process-validator', Prism: '/prism', Services: '/services', 'Swipe Clock': '/swipe-clock', 'Payroll Builder': '/payroll-builder', 'NYS-45': '/nys-45', Reports: '/reports' }
-const menuTitles: Record<string, string> = Object.fromEntries(Object.entries(menuPaths).map(([label, path]) => [path, label]))
+const uploadPages = [
+  { path: menuPaths.massMutualUpload, title: 'Mass Mutual Files' },
+  { path: menuPaths.manualChecks, title: 'Manual Check Files' },
+  { path: menuPaths.prismLoad, title: 'Prism Load' },
+  { path: menuPaths.services, title: 'F941sr Load' },
+  { path: menuPaths.swipeClock, title: 'Swipe Clock' },
+]
 const apiBaseUrl = '/api/v1'
 async function fetchRetirementJobs(signal?: AbortSignal, kind: BuilderKind = 'retirement-builder'): Promise<RetirementBuilderApiJob[]> {
   const response = await fetch(`${apiBaseUrl}/${kind}/jobs`, { signal, cache: 'no-store' })
@@ -88,8 +98,6 @@ const scheduleDefaults: Omit<ScheduleValues, 'startDate'> = {
 const emptySchedule: ScheduleValues = { startDate: '', buildFrequency: '', hour: '', minute: '', meridiem: '', week: '' }
 const emptyFileSettings: FileSettingsValues = { sortingOrder: [], conditionalStatements: [] }
 const defaultNewReportSource: ReportSource = 'companyPayroll'
-const retirementAddPaths: Record<Screen, string> = { dashboard: '/retirement-builder', general: '/jobs/new', schedule: '/jobs/new/schedule', mapping: '/jobs/new/mapping', subscriptions: '/jobs/new/subscriptions', 'wage-mappings': '/jobs/new/wage-mappings', placeholder: '/placeholder' }
-const retirementEditPaths: Record<Screen, string> = { dashboard: '/retirement-builder', general: '/jobs/edit/general', schedule: '/jobs/edit/schedule', mapping: '/jobs/edit/mapping', subscriptions: '/jobs/edit/subscriptions', 'wage-mappings': '/jobs/edit/wage-mappings', placeholder: '/placeholder' }
 
 function screenFromPath(path: string): Screen { if (path === '/retirement-builder') return 'dashboard'; if (path === '/jobs/new' || path === '/jobs/edit/general') return 'general'; if (path === '/jobs/new/schedule' || path === '/jobs/edit/schedule') return 'schedule'; if (path === '/jobs/new/mapping' || path === '/jobs/edit/mapping') return 'mapping'; if (path === '/jobs/new/wage-mappings' || path === '/jobs/edit/wage-mappings') return 'wage-mappings'; if (path === '/jobs/new/subscriptions' || path === '/jobs/edit/subscriptions') return 'subscriptions'; return 'placeholder' }
 
@@ -253,15 +261,68 @@ function readCreateAttempt(createAttemptKey: string): CreateAttempt | null {
 }
 
 export default function App({ userEmail }: { userEmail: string }) {
-  const location = useLocation()
-  if (location.pathname === '/process-validator' || location.pathname.startsWith('/process-validator/')) {
-    return <ProcessValidator userEmail={userEmail} Sidebar={Sidebar} Select={SearchableSelect} Emails={EmailTagsInput} />
+  const { pathname } = useLocation()
+  const shell = (pageClass: string, title: string, content: ReactNode) =>
+    <AppShell userEmail={userEmail} pageClass={pageClass} title={title}>{content}</AppShell>
+
+  if (pathname === menuPaths.benefits) {
+    return <RouteRedirect pathname={menuPaths.reconcile} />
   }
-  const kind: BuilderKind = location.pathname.startsWith('/payroll-builder') ? 'payroll-builder' : 'retirement-builder'
-  return <BuilderApp key={kind} kind={kind} userEmail={userEmail} />
+  if (pathname === menuPaths.reconcile) {
+    return shell('benefits-reconcile', 'Benefits Reconciliation', <BenefitsReconcile Select={SearchableSelect} />)
+  }
+  if (pathname === menuPaths.carryForward || pathname === menuPaths.premiumLoad) {
+    return shell('benefits-process', navigationLabel(pathname),
+      <BenefitsProcessScreen key={pathname} premium={pathname === menuPaths.premiumLoad} Select={SearchableSelect} />)
+  }
+  if (pathname === menuPaths.massMutual) {
+    return <RouteRedirect pathname={menuPaths.massMutualUpload} />
+  }
+  if (pathname === menuPaths.prism) {
+    return <RouteRedirect pathname={menuPaths.manualChecks} />
+  }
+  const uploadPage = uploadPages.find(({ path }) => path === pathname)
+  if (uploadPage) {
+    const services = pathname === menuPaths.services
+    const swipeClock = pathname === menuPaths.swipeClock
+    return shell('utility-screen', uploadPage.title, <Fragment key={pathname}>
+      <FileUploadCard fileLabel={pathname === menuPaths.massMutualUpload ? 'Response File' : 'File'}
+        extraField={services ? <div className="general-field utility-upload-field">
+          <span>File Type</span>
+          <SearchableSelect ariaLabel="File Type" placeholder="Select an Option" options={[]}
+            optionsLoading={false} optionsError="File types are unavailable." />
+        </div> : undefined}
+        afterActions={swipeClock ? <div className="utility-report-action">
+          <button type="button" className="button button-light" disabled>View Swipe Clock Jasper Report</button>
+        </div> : undefined} />
+      {services && <section className="wizard-card utility-card" aria-label="Generate PDF">
+        <div className="step-footer utility-actions utility-standalone-action">
+          <button type="button" className="button button-primary" disabled>Generate PDF</button>
+        </div>
+      </section>}
+      {swipeClock && <SwipeClockCrosswalk />}
+    </Fragment>)
+  }
+  if (pathname === menuPaths.nys45) {
+    return shell('utility-screen', 'NYS-45', <Nys45Form Select={SearchableSelect} />)
+  }
+  if (pathname === menuPaths.validator || pathname.startsWith(menuPaths.validator + '/')) {
+    return shell('process-validator', 'Process Validator', <ProcessValidator Select={SearchableSelect} Emails={EmailTagsInput} />)
+  }
+  const kind: BuilderKind = pathname.startsWith(menuPaths.payroll) ? 'payroll-builder' : 'retirement-builder'
+  const { pageTitle } = builderRoute(kind, pathname)
+  return shell(kind, pageTitle, <BuilderApp key={kind} kind={kind} />)
 }
 
-function BuilderApp({ userEmail, kind }: { userEmail: string; kind: BuilderKind }) {
+function builderRoute(kind: BuilderKind, pathname: string) {
+  const payroll = kind === 'payroll-builder'
+  const localPath = payroll ? pathname === menuPaths.payroll ? menuPaths.retirement : pathname.slice(menuPaths.payroll.length) : pathname
+  const screen = !payroll && localPath.endsWith('/wage-mappings') ? 'placeholder' : screenFromPath(localPath)
+  const builderTitle = payroll ? 'Payroll Builder' : 'Retirement Builder'
+  return { screen, isEditFlow: localPath.startsWith('/jobs/edit/'), pageTitle: screen === 'placeholder' ? navigation.find((item) => item.path === pathname)?.label ?? '' : builderTitle }
+}
+
+function BuilderApp({ kind }: { kind: BuilderKind }) {
   const payrollBuilder = kind === 'payroll-builder'
   const wizardSteps: Screen[] = payrollBuilder ? [...baseWizardSteps, 'wage-mappings'] : baseWizardSteps
   const builderTitle = payrollBuilder ? 'Payroll Builder' : 'Retirement Builder'
@@ -272,13 +333,16 @@ function BuilderApp({ userEmail, kind }: { userEmail: string; kind: BuilderKind 
     !payrollBuilder ? value : key === 'dashboard' ? '/payroll-builder' : `/payroll-builder${value}`])) as Record<Screen, string>
   const addPaths = paths(retirementAddPaths)
   const editPaths = paths(retirementEditPaths)
-  const location = useLocation(); const routerNavigate = useNavigate(); const localPath = payrollBuilder ? location.pathname === '/payroll-builder' ? '/retirement-builder' : location.pathname.slice('/payroll-builder'.length) : location.pathname; const screen = !payrollBuilder && localPath.endsWith('/wage-mappings') ? 'placeholder' : screenFromPath(localPath); const isEditFlow = localPath.startsWith('/jobs/edit/'); const isWizard = screen !== 'dashboard' && screen !== 'placeholder'
+  const location = useLocation()
+  const routerNavigate = useNavigate()
+  const { screen, isEditFlow, pageTitle } = builderRoute(kind, location.pathname)
+  const isWizard = screen !== 'dashboard' && screen !== 'placeholder'
   const requestedJobId = isEditFlow && typeof location.state?.jobId === 'number' ? location.state.jobId : null
   const [initialDraft] = useState(() => {
     const draft = isWizard ? readDraft(isEditFlow ? 'edit' : 'add', draftKey) : null
     return requestedJobId === null || draft?.jobId === requestedJobId ? draft : null
   })
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 767); const [showSettings, setShowSettings] = useState(false); const [saveError, setSaveError] = useState(''); const [saving, setSaving] = useState(false); const savingRef = useRef(false)
+  const [showSettings, setShowSettings] = useState(false); const [saveError, setSaveError] = useState(''); const [saving, setSaving] = useState(false); const savingRef = useRef(false)
   const [saveMessage, setSaveMessage] = useState('')
   useEffect(() => { setSaveMessage('') }, [kind])
   useEffect(() => { if (isWizard) setSaveMessage('') }, [isWizard])
@@ -297,20 +361,18 @@ function BuilderApp({ userEmail, kind }: { userEmail: string; kind: BuilderKind 
   const [retirementJobs, setRetirementJobs] = useState<RetirementBuilderApiJob[]>([]); const [jobsStatus, setJobsStatus] = useState<JobsStatus>('loading'); const [selectedJobId, setSelectedJobId] = useState<number | null>(initialDraft?.jobId ?? null); const [filters, setFilters] = useState<TableFilters>({}); const [options, setOptions] = useState({ values: emptyOptions, loading: true, error: '' })
   const jobListRequests = useRef(createJobListRequestGuard())
   const [storedStartDateTime, setStoredStartDateTime] = useState(initialDraft?.storedStartDateTime)
-  useEffect(() => {
-    if (!payrollBuilder) return
-    const mobile = window.matchMedia('(max-width: 767px)')
-    const closeMobileMenu = () => { if (mobile.matches) setSidebarOpen(false) }
-    closeMobileMenu()
-    mobile.addEventListener('change', closeMobileMenu)
-    return () => mobile.removeEventListener('change', closeMobileMenu)
-  }, [payrollBuilder, location.pathname])
   const [validatedSteps, setValidatedSteps] = useState<Partial<Record<Screen, boolean>>>({})
   const [editLoadError, setEditLoadError] = useState('')
   const [editLoadAttempt, setEditLoadAttempt] = useState(0)
   const [uploadError, setUploadError] = useState('')
   const [importing, setImporting] = useState(false)
   const uploadRequest = useRef(0)
+  useLayoutEffect(() => {
+    if (screen === 'dashboard') {
+      uploadRequest.current += 1
+      setImporting(false)
+    }
+  }, [screen])
   const createAttempt = useRef<CreateAttempt | null>(null)
   const fileFormat = configuredFileFormat(draftFileFormat, options.values.fileFormats)
   const fixedFormat = fileFormat.trim().toUpperCase() === 'FIXED'
@@ -570,7 +632,7 @@ function BuilderApp({ userEmail, kind }: { userEmail: string; kind: BuilderKind 
     const rows = normalizeDatasetSequences(current)
     return [...rows, toMappingRow({ ...nextMappingPosition(rows, dataset), recordType: 'Detail', startPosition: '0', length: '0' })]
   })
-  const pageTitle = screen === 'placeholder' ? menuTitles[location.pathname] ?? '' : builderTitle; const title = screen === 'dashboard' || screen === 'placeholder' ? '' : isEditFlow ? 'Edit Job' : 'Add New Job'; const userName = userEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+  const title = screen === 'dashboard' || screen === 'placeholder' ? '' : isEditFlow ? 'Edit Job' : 'Add New Job'
   const content = (() => {
     if (screen === 'dashboard') return <Dashboard jobs={dashboardJobs} status={jobsStatus} filters={filters} onFilterChange={updateFilter} onAdd={startAdd} onEdit={startEdit}
       saveMessage={saveMessage} onDismissSaveMessage={() => setSaveMessage('')}
@@ -625,34 +687,14 @@ function BuilderApp({ userEmail, kind }: { userEmail: string; kind: BuilderKind 
       onBack={() => navigate('mapping')} onFinish={saveJob}
     />
   })()
-  return <BuilderContext.Provider value={{ kind, api: builderApi, title: builderTitle }}><OptionsContext.Provider value={options}><div className={`app-shell ${kind} ${sidebarOpen ? 'sidebar-expanded' : 'sidebar-collapsed'}`}><header className="topbar"><div className="brand">ESC</div><button className="menu-button" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)} aria-label="Toggle navigation" title={sidebarOpen ? 'Hide navigation menu' : 'Show navigation menu'}>☰ <span className="menu-label">Menu</span></button><div className="user-name">{userName}</div></header><div className="workspace"><Sidebar builderTitle={builderTitle} active={screen} onNavigate={navigate} onNavigatePath={routerNavigate} /><main className="main-content"><div className="page-heading"><h1>{pageTitle}</h1><div className="breadcrumb"><CircleDot className="breadcrumb-icon" aria-hidden="true" /><button type="button" className="breadcrumb-link" onClick={() => navigate('dashboard')}>SYD</button><ChevronRight className="breadcrumb-chevron" aria-hidden="true" /><span>{title}</span></div></div>{screen === 'dashboard' || screen === 'placeholder' ? content : <WizardCard title={title} activeStep={screen} stepsDisabled={awaitingJob} onCancel={() => navigate('dashboard')} onNavigate={navigate} headerActions={screen === 'mapping' ? <button type="button" className="button button-primary" disabled={awaitingJob} onClick={() => addMappingRow()}><span className="button-icon"><ToolIcon name="plus" /></span>Add Dataset</button> : screen === 'general' && isEditFlow ? <button type="button" className="button button-light" onClick={() => navigate('dashboard')}>Cancel</button> : undefined}>{content}</WizardCard>}<footer><span>Copyright © 2026</span><strong>Employer Services Corporation.</strong><span>All rights reserved.</span></footer></main></div>{showSettings && <FileSettingsModal reportSource={reportSource} mappingRows={mappingRows} payrollGrouping={payrollBuilder ? grouping : undefined} initialSorting={fileSettings.sortingOrder} initialConditional={fileSettings.conditionalStatements} onSave={(sortingOrder, conditionalStatements, nextGrouping) => { setFileSettings({ sortingOrder, conditionalStatements }); if (payrollBuilder) setGrouping(nextGrouping); setShowSettings(false) }} onClose={() => setShowSettings(false)} />}</div></OptionsContext.Provider></BuilderContext.Provider>
+  return <BuilderContext.Provider value={{ kind, api: builderApi, title: builderTitle }}>
+    <OptionsContext.Provider value={options}>
+      {screen === 'dashboard' || screen === 'placeholder' ? content : <WizardCard title={title} activeStep={screen} stepsDisabled={awaitingJob} onCancel={() => navigate('dashboard')} onNavigate={navigate} headerActions={screen === 'mapping' ? <button type="button" className="button button-primary" disabled={awaitingJob} onClick={() => addMappingRow()}><span className="button-icon"><ToolIcon name="plus" /></span>Add Dataset</button> : screen === 'general' && isEditFlow ? <button type="button" className="button button-light" onClick={() => navigate('dashboard')}>Cancel</button> : undefined}>{content}</WizardCard>}
+      {showSettings && <FileSettingsModal reportSource={reportSource} mappingRows={mappingRows} payrollGrouping={payrollBuilder ? grouping : undefined} initialSorting={fileSettings.sortingOrder} initialConditional={fileSettings.conditionalStatements} onSave={(sortingOrder, conditionalStatements, nextGrouping) => { setFileSettings({ sortingOrder, conditionalStatements }); if (payrollBuilder) setGrouping(nextGrouping); setShowSettings(false) }} onClose={() => setShowSettings(false)} />}
+    </OptionsContext.Provider>
+  </BuilderContext.Provider>
 }
 
-function MenuIcon({ name }: { name: SideIcon }) {
-  if (name === 'file') return <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path fill="currentColor" stroke="none" d="M4 2h10l6 6v14H4z" />
-    <path fill="var(--sidebar)" fillOpacity=".45" stroke="none" d="M14 2v6h6z" />
-  </svg>
-  if (name === 'copy') return <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M8 16H3V7l5-5h7v5M3 7h5V2" />
-    <path d="M14 7h7v15H9V12zM9 12h5V7" />
-  </svg>
-  return <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M13 5H4v15h15v-8" />
-    <path fill="currentColor" stroke="none" d="m9 12 9-9 4 4-9 9-5 1z" />
-    <path d="m17 4 4 4" />
-  </svg>
-}
-export function Sidebar({ builderTitle, active, onNavigate, onNavigatePath }: { builderTitle: string; active: Screen; onNavigate: (screen: Screen) => void; onNavigatePath: (path: string) => void }) {
-  return <aside className="sidebar" role="navigation" aria-label="Main navigation">{navigation.map(([icon, label]) => {
-    const current = label === builderTitle && active !== 'placeholder'
-    return <button className={`nav-item ${current ? 'active' : ''}`} key={label} aria-label={label} title={label} aria-current={current ? 'page' : undefined}
-      onClick={() => label === builderTitle ? onNavigate('dashboard') : onNavigatePath(menuPaths[label])}>
-      <span className="nav-icon"><MenuIcon name={icon} /></span><span>{label}</span>
-      {['Benefits', 'Mass Mutual Files', 'Prism'].includes(label) && <span className="nav-chevron" aria-hidden="true">‹</span>}
-    </button>
-  })}</aside>
-}
 function ToolIcon({ name }: { name: 'layers' | 'plus' | 'trash' }) { if (name === 'plus') return <Plus aria-hidden="true" />; if (name === 'trash') return <Trash2 aria-hidden="true" />; return <Layers aria-hidden="true" /> }
 function WizardCard({ title, activeStep, stepsDisabled, onCancel, onNavigate, headerActions, children }: { title: string; activeStep: Screen; stepsDisabled: boolean; onCancel: () => void; onNavigate: (screen: Screen) => void; headerActions?: ReactNode; children: ReactNode }) { const steps: { key: Screen; label: string }[] = [{ key: 'general', label: 'General' }, { key: 'schedule', label: 'Schedule' }, { key: 'mapping', label: 'Mapping' }, { key: 'subscriptions', label: 'Subscriptions' }]; const { kind } = useContext(BuilderContext); if (kind === 'payroll-builder') steps.push({ key: 'wage-mappings', label: 'Wage Mappings' }); return <><div className="wizard-steps-shell"><nav className="wizard-steps" aria-label="Job setup steps">{steps.map((step, index) => <button className={`wizard-step ${activeStep === step.key ? 'active' : ''}`} key={step.key} aria-label={`Step ${index + 1}: ${step.label}`} aria-current={activeStep === step.key ? 'step' : undefined} disabled={stepsDisabled} onClick={() => onNavigate(step.key)}><span className="step-number" aria-hidden="true">{index + 1}</span><span>{step.label}</span></button>)}</nav></div><section className="wizard-card"><div className="card-heading"><h2>{title}</h2><div className="card-heading-actions">{headerActions}{activeStep !== 'general' && <button className="button button-light" onClick={onCancel}>Cancel</button>}</div></div>{children}</section></> }
 const jobsPerPage = 10
@@ -1166,7 +1208,7 @@ function MappingStep({ requiresDefault, includeHeader, rows, fixed, validate, on
       <div id={`${datasetPanelId}-${number}`} hidden={collapsedDatasets.includes(number)}>
       <div className="mapping-table-wrap" role="region" aria-label={`Dataset ${number} fields`} tabIndex={0}>
         <table className="mapping-table">
-          <thead><tr>{['Field Name', 'Start Position', 'Length', 'Record Type', 'Default Value', 'Mapping Column', 'Format', 'Action'].map((heading) => <th scope="col" key={heading} title={heading === 'Start Position' ? 'FIXED format only. Zero-based: 0 is the first character of the line.' : undefined}>{heading}</th>)}</tr></thead>
+          <thead><tr>{['Field Name', 'Start Position', 'Length', 'Record Type', 'Default Value', 'Mapping Column', 'Format', 'Action'].map((heading) => <th scope="col" key={heading} className={heading === 'Start Position' || heading === 'Length' ? 'table-quantity' : undefined} title={heading === 'Start Position' ? 'FIXED format only. Zero-based: 0 is the first character of the line.' : undefined}>{heading}</th>)}</tr></thead>
           <tbody>{datasetRows.map((row) => {
             const index = rows.indexOf(row)
             const label = row.field || 'New'
@@ -1193,8 +1235,8 @@ function MappingStep({ requiresDefault, includeHeader, rows, fixed, validate, on
                   onChange={(event) => changeSource({ field: event.target.value })} />
                 <FieldError id={`mapping-field-error-${row.id}`} message={validate && !row.field.trim() ? 'Enter a field name.' : undefined} />
               </td>
-              <td><MappingNumber label={`${row.field} start position`} value={row.startPosition} validate={validate} onChange={(startPosition) => onRowChange(row.id, { startPosition })} /></td>
-              <td><MappingNumber label={`${row.field} length`} value={row.length} validate={validate}
+              <td className="table-quantity"><MappingNumber label={`${row.field} start position`} value={row.startPosition} validate={validate} onChange={(startPosition) => onRowChange(row.id, { startPosition })} /></td>
+              <td className="table-quantity"><MappingNumber label={`${row.field} length`} value={row.length} validate={validate}
                 minimum={lengthLimits.minimum} maximum={lengthLimits.maximum}
                 onChange={(length) => onRowChange(row.id, { length })} /></td>
               <td><fieldset className="control-fieldset"><SearchableSelect options={['Header', 'Detail', 'Trailer']} value={row.recordType} onValueChange={(recordType) => onRowChange(row.id, { recordType })} ariaLabel={`${label} record type`} /></fieldset></td>
@@ -1547,7 +1589,7 @@ function SettingsTable({ title, description, columns, mappingColumns, comparison
       <button type="button" className="button button-primary" onClick={onAdd}><span className="button-icon"><ToolIcon name="plus" /></span>Add</button>
     </div>
     <div className="settings-table-wrap" role="region" aria-label={`${title} rows`} tabIndex={0}><table className="settings-table">
-      <thead><tr>{columns.map((column) => <th scope="col" key={column}>{column}</th>)}</tr></thead>
+      <thead><tr>{columns.map((column) => <th scope="col" key={column} className={column === 'Order By' ? 'table-quantity' : undefined}>{column}</th>)}</tr></thead>
       <tbody>{rows.length ? rows.map((row, rowIndex) => <tr key={rowIndex}>
         {columns.map((column, columnIndex) => {
           const label = `${title} ${column} ${rowIndex + 1}`
@@ -1556,7 +1598,7 @@ function SettingsTable({ title, description, columns, mappingColumns, comparison
           if (column === 'Action') return <td key={column}>
             <button type="button" className="icon-button trash" onClick={() => onDelete(rowIndex)} aria-label={`Delete ${title} row ${rowIndex + 1}`}><ToolIcon name="trash" /></button>
           </td>
-          if (column === 'Order By') return <td key={column}>
+          if (column === 'Order By') return <td key={column} className="table-quantity">
             <input type="number" min="1" max="2147483647" step="1" value={value}
               onChange={(event) => change(event.target.value)} aria-label={label} />
           </td>

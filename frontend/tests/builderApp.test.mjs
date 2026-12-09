@@ -15,13 +15,18 @@ const vite = await createServer({
   server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom',
 })
 const { default: App, SaveConfirmation } = await vite.ssrLoadModule('/src/App.tsx')
+const { canonicalPathname } = await vite.ssrLoadModule('/src/routing.tsx')
 after(async () => { await vite.close(); await rm(cacheDir, { recursive: true, force: true }) })
 
-function render(path, drafts = {}, width = 1400) {
+function render(path, drafts = {}, width = 1400, sidebarPreference = null) {
   const previousWindow = globalThis.window
   const previousStorage = globalThis.sessionStorage
   const previousFetch = globalThis.fetch
-  globalThis.window = { innerWidth: width }
+  globalThis.window = {
+    innerWidth: width,
+    matchMedia: (query) => ({ matches: width <= Number(query.match(/\d+/)?.[0]) }),
+    localStorage: { getItem: () => sidebarPreference },
+  }
   globalThis.sessionStorage = { getItem: (key) => drafts[key] ? JSON.stringify(drafts[key]) : null }
   globalThis.fetch = () => { throw new Error('Live API access prohibited in UI tests') }
   try {
@@ -47,9 +52,24 @@ const draft = (name, mode = 'add') => ({
   grouping: [], queryLocked: mode === 'edit',
 })
 
+test('path normalization removes only trailing separators and keeps root and route parameters', () => {
+  for (const [input, expected] of [
+    ['/', '/'],
+    ['/process-validator', '/process-validator'],
+    ['/process-validator/', '/process-validator'],
+    ['/process-validator/audit-cases/edit/42///', '/process-validator/audit-cases/edit/42'],
+    ['/payroll-builder/jobs/edit/wage-mappings/', '/payroll-builder/jobs/edit/wage-mappings'],
+    ['/route/a%2Fb/', '/route/a%2Fb'],
+    ['/route//segment/', '/route//segment'],
+  ]) {
+    assert.equal(canonicalPathname(input), expected)
+    assert.equal(canonicalPathname(expected), expected)
+  }
+})
+
 test('payroll navigation opens its dashboard with the same job controls', () => {
   const html = render('/payroll-builder')
-  assert.match(html, /<h1>Payroll Builder<\/h1>/)
+  assert.match(html, /<h1[^>]*>Payroll Builder<\/h1>/)
   assert.match(html, /Payroll Builder<!-- --> scheduled jobs/)
   assert.match(html, />Active Jobs</)
   assert.match(html, />Disabled Jobs</)
@@ -62,19 +82,97 @@ test('payroll navigation opens its dashboard with the same job controls', () => 
 
 test('retirement dashboard remains available separately', () => {
   const html = render('/retirement-builder')
-  assert.match(html, /<h1>Retirement Builder<\/h1>/)
+  assert.match(html, /<h1[^>]*>Retirement Builder<\/h1>/)
   assert.match(html, /href="\/mapped_payroll_columns_HDT.xlsx"/)
   assert.doesNotMatch(html, /id="payroll-wages-title"/)
 })
 
-test('collapsed navigation retains accessible menu names and identifies the current builder', () => {
+test('responsive navigation preserves names, active builder, and desktop preferences', () => {
   for (const [path, label] of [['/payroll-builder', 'Payroll Builder'], ['/retirement-builder', 'Retirement Builder']]) {
-    const html = render(path, {}, 390)
-    assert.match(html, /sidebar-collapsed/)
-    assert.match(html, /role="navigation" aria-label="Main navigation"/)
-    assert.match(html, new RegExp(`aria-label="${label}" title="${label}" aria-current="page"`))
-    assert.match(html, /aria-label="Benefits" title="Benefits"/)
-    assert.match(html, /class="menu-label">Menu</)
+    const mobile = render(path, {}, 390)
+    assert.match(mobile, /aria-label="Open navigation"[^>]*aria-expanded="false"/)
+    assert.match(mobile, /class="esc-nav-frame" hidden=""/)
+    assert.match(mobile, new RegExp(`aria-label="${label}" aria-current="page"`))
+    assert.match(mobile, /aria-label="Benefits" aria-expanded="false"/)
+
+    const compact = render(path, {}, 1000)
+    assert.match(compact, /esc-shell-compact/)
+    assert.doesNotMatch(compact, /esc-nav-children/)
+    assert.match(render(path, {}, 1440, 'compact'), /esc-shell-compact/)
+    assert.doesNotMatch(render(path, {}, 1000, 'expanded'), /esc-shell-compact/)
+  }
+})
+
+test('utility deep links expand the active group and label its page in the breadcrumb', () => {
+  const html = render('/prism/manual-checks')
+  assert.match(html, /<h1[^>]*>Manual Check Files<\/h1>/)
+  assert.match(html, /aria-label="Prism" aria-expanded="true"/)
+  assert.match(html, /aria-label="Mass Mutual Files" aria-expanded="false"/)
+  assert.match(html, /aria-current="page"[^>]*>.*?Manual Checks<\/a>/)
+  assert.match(html, /aria-label="Breadcrumb".*?<span>Prism<\/span>.*?aria-current="page">Manual Checks<\/span>/)
+})
+
+test('breadcrumbs identify every grouped destination and omit standalone trails', () => {
+  const grouped = [
+    ['/benefits/reconcile', 'Benefits', 'Reconcile'],
+    ['/benefits/carry-forward', 'Benefits', 'Process Carry Forward'],
+    ['/benefits/premium-load', 'Benefits', 'Premium Load'],
+    ['/mass-mutual-files/upload', 'Mass Mutual Files', 'Upload File'],
+    ['/prism/manual-checks', 'Prism', 'Manual Checks'],
+    ['/prism/load', 'Prism', 'Prism Load'],
+    ['/services', 'Services', 'F941sr Load'],
+  ]
+  for (const [path, ancestor, current] of grouped) {
+    const trail = render(path).match(/<nav[^>]*aria-label="Breadcrumb">.*?<\/nav>/)?.[0] ?? ''
+    assert.ok(trail.includes(`<span>${ancestor}</span>`), path)
+    assert.ok(trail.includes(`aria-current="page">${current}</span>`), path)
+    assert.equal(trail.match(/aria-current="page"/g)?.length, 1, path)
+    assert.doesNotMatch(trail, /<a\s/)
+  }
+
+  for (const path of ['/retirement-builder', '/payroll-builder', '/process-validator', '/swipe-clock', '/nys-45', '/reports', '/jobs/new/unknown', '/jobs/new/wage-mappings']) {
+    assert.doesNotMatch(render(path), /aria-label="Breadcrumb"/, path)
+  }
+})
+
+test('workflow breadcrumbs link to the matching list and keep wizard step semantics separate', () => {
+  const workflows = [
+    ['/process-validator/audit-cases/new', '/process-validator', 'Add Audit Case', {}],
+    ['/process-validator/audit-cases/edit/42', '/process-validator', 'Edit Audit Case', {}],
+  ]
+  for (const [module, prefix] of [['retirement-builder', ''], ['payroll-builder', '/payroll-builder']]) {
+    const steps = ['/schedule', '/mapping', '/subscriptions']
+    if (prefix) steps.push('/wage-mappings')
+    for (const [mode, route, title, general] of [['add', 'new', 'Add New Job', ''], ['edit', 'edit', 'Edit Job', '/general']]) {
+      for (const step of [general, ...steps]) {
+        workflows.push([`${prefix}/jobs/${route}${step}`, `/${module}`, title, {
+          [`ecs-${module}-draft`]: draft('Breadcrumb fixture', mode),
+        }])
+      }
+    }
+  }
+  for (const [path, list, current, drafts] of workflows) {
+    const html = render(path, drafts)
+    const trail = html.match(/<nav[^>]*aria-label="Breadcrumb">.*?<\/nav>/)?.[0] ?? ''
+    assert.match(trail, /<ol role="list">/)
+    assert.equal(trail.match(/<li role="listitem">/g)?.length, 2, path)
+    assert.ok(trail.includes(`href="${list}"`), path)
+    assert.ok(trail.includes(`aria-current="page">${current}</span>`), path)
+    assert.doesNotMatch(trail, /aria-current="step"/)
+    if (path.includes('/jobs/')) assert.match(html, /aria-label="Job setup steps".*?aria-current="step"/)
+  }
+})
+
+test('Benefits process cards start with the named form content instead of repeating the page heading', () => {
+  for (const [path, title, action] of [
+    ['/benefits/carry-forward', 'Process Carry Forward', 'Submit'],
+    ['/benefits/premium-load', 'Premium Load', 'Load'],
+  ]) {
+    const html = render(path)
+    assert.equal(html.match(/<h1[^>]*>(.*?)<\/h1>/)?.[1], title, path)
+    assert.ok(html.includes(`class="wizard-card benefits-process-card" aria-label="${title}"><form`), path)
+    assert.doesNotMatch(html, /class="card-heading"/, path)
+    assert.ok(html.includes(`>${action}</button>`), path)
   }
 })
 
@@ -144,7 +242,7 @@ test('existing payroll mapping controls remain editable even with an old locked 
 
 test('Process Validator listing has four business columns while loading', () => {
   const html = render('/process-validator')
-  assert.match(html, /<h1>Process Validator<\/h1>/)
+  assert.match(html, /<h1[^>]*>Process Validator<\/h1>/)
   assert.match(html, /aria-label="Process Validator"[^>]*aria-current="page"/)
   assert.match(html, /Loading Audit Cases/)
   const headers = html.match(/<thead>(.*?)<\/thead>/s)[1]

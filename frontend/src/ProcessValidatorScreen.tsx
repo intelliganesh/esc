@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ChevronRight, CircleDot } from 'lucide-react'
-import type { Sidebar as SidebarControl, SearchableSelect, EmailTagsInput } from './App'
+import type { SearchableSelect, EmailTagsInput } from './App'
 import { auditRequest, auditStatus, emptyAuditCase, type AuditCase, type AuditCaseInput, type AuditCaseSummary, type AuditFrequency, type AuditRunResult, type AuditNotificationBatch } from './processValidatorApi'
 import { emailAddresses, validEmail } from './retirementBuilder'
 
 const casesPerPage = 10
 const columns = ['Audit Name', 'Mail Subject', 'Frequency', 'Status']
-type Controls = { userEmail: string; Sidebar: typeof SidebarControl; Select: typeof SearchableSelect; Emails: typeof EmailTagsInput }
+type Controls = { Select: typeof SearchableSelect; Emails: typeof EmailTagsInput }
 
-export function ProcessValidator({ userEmail, Sidebar, Select, Emails }: Controls) {
+export function ProcessValidator({ Select, Emails }: Controls) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 767)
   const [page, setPage] = useState(1)
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [selected, setSelected] = useState<number | null>(null)
@@ -37,7 +35,6 @@ export function ProcessValidator({ userEmail, Sidebar, Select, Emails }: Control
   const dashboard = () => navigate('/process-validator')
   const cells = (row: AuditCaseSummary) => [row.auditName, row.emailSubject, row.frequencyName, auditStatus(row.status)]
   useEffect(() => {
-    if (window.innerWidth <= 767) setSidebarOpen(false)
     setSelected(null); setPage(1)
     if (isForm) return
     const controller = new AbortController()
@@ -94,64 +91,55 @@ export function ProcessValidator({ userEmail, Sidebar, Select, Emails }: Control
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to run Audit Case.') }
     finally { runningRef.current = false; setRunning(false) }
   }
-  return <div className={`app-shell process-validator ${sidebarOpen ? 'sidebar-expanded' : 'sidebar-collapsed'}`}>
-    <header className="topbar"><div className="brand">ESC</div>
-      <button type="button" className="menu-button" aria-label="Toggle navigation" aria-expanded={sidebarOpen} title={sidebarOpen ? 'Hide navigation menu' : 'Show navigation menu'} onClick={() => setSidebarOpen(open => !open)}>☰ <span className="menu-label">Menu</span></button>
-      <div className="user-name">{userEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase())}</div>
-    </header>
-    <div className="workspace"><Sidebar builderTitle="Process Validator" active="dashboard" onNavigate={dashboard} onNavigatePath={navigate} />
-      <main className="main-content"><div className="page-heading"><h1>Process Validator</h1><div className="breadcrumb"><CircleDot className="breadcrumb-icon" aria-hidden="true" /><button type="button" className="breadcrumb-link" onClick={dashboard}>SYD</button><ChevronRight className="breadcrumb-chevron" aria-hidden="true" /><span>{isForm ? title : 'Audit Cases'}</span></div></div>
-        {isForm ? <section className="wizard-card audit-form-card" aria-labelledby="audit-form-title">
-          <div className="card-heading"><h2 id="audit-form-title">{title}</h2></div>
-          <AuditCaseForm key={pathname} Select={Select} Emails={Emails} editId={editing ? Number(pathname.split('/').pop()) : undefined} onCancel={dashboard} onSaved={row => { setFilters({}); setNotice(`Audit Case “${row.auditName}” saved successfully.`); dashboard() }} />
-        </section> : <section className="dashboard-card" aria-labelledby="audit-list-title">
-          <div className="dashboard-actions"><h2 id="audit-list-title" className="audit-list-title">Audit Cases</h2>
-            <button type="button" className="button button-primary" disabled={running || notifying} onClick={() => { setNotice(''); navigate('/process-validator/audit-cases/new') }}>Add</button>
-            <button type="button" className="button button-primary" disabled={running || notifying || !selectedRow || status !== 'ready'} onClick={() => { setNotice(''); if (selectedRow) navigate(`/process-validator/audit-cases/edit/${selectedRow.id}`) }}>Edit</button>
-            <button type="button" className="button button-primary" disabled={running || notifying || !selectedRow || status !== 'ready'} aria-busy={running} onClick={() => void runSelected()}>{running ? 'Running…' : 'Run'}</button>
-          </div>
-          <div className="audit-notification-actions">
-            <span>Email template</span>
-            <button type="button" className="button button-light" disabled={running || notifying || !selectedRow || status !== 'ready'} onClick={() => void previewNotificationTemplate()}>{notifying ? 'Processing…' : 'Preview Notifications'}</button>
-          </div>
-          {notice && <p className="dashboard-action-message" role="status">{notice}</p>}
-          {error && <div className="dashboard-action-message" role="alert">{error} <button type="button" className="button button-light" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>}
-          <div className="jobs-table-wrap" role="region" aria-label="Audit Cases table" tabIndex={0}><table className="jobs-table audit-table"><caption className="sr-only">Audit Cases</caption>
-            <thead><tr><th scope="col" className="jobs-select-column"><span className="sr-only">Selection</span></th>
-              {columns.map((column, index) => <th scope="col" key={column} aria-sort={sort?.column === index ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'}><div className="table-heading-sort">
-                <button type="button" className="table-sort-button" aria-label={`Sort by ${column}`} onClick={() => { setSelected(null); setPage(1); setSort(current => ({ column: index, direction: current?.column === index && current.direction === 1 ? -1 : 1 })) }}>{column}<span aria-hidden="true"> ↕</span></button>
-                <input aria-label={`Filter ${column}`} value={filters[index] ?? ''} onChange={event => { setFilters(current => ({ ...current, [index]: event.target.value })); setSelected(null); setPage(1) }} />
-              </div></th>)}
-            </tr></thead>
-            <tbody>{status === 'ready' && visible.length ? pageRows.map(row => <tr key={row.id} className={selected === row.id ? 'selected-row' : undefined}>
-              <td className="jobs-select-cell"><input type="checkbox" checked={selected === row.id} aria-label={`Select ${row.auditName}`} onChange={() => setSelected(current => current === row.id ? null : row.id)} /></td>
-              <td><button type="button" className="file-name-link" onClick={() => navigate(`/process-validator/audit-cases/edit/${row.id}`)}>{row.auditName}</button></td>
-              <td>{row.emailSubject}</td><td>{row.frequencyName}</td><td>{auditStatus(row.status)}</td>
-            </tr>) : <tr><td colSpan={5} className="audit-empty">{status === 'loading' ? 'Loading Audit Cases…' : status === 'error' ? 'Audit Cases could not be loaded.' : Object.values(filters).some(Boolean) ? 'No matching audit cases.' : 'No audit cases to display.'}</td></tr>}</tbody>
-          </table></div>
-          {status === 'ready' && visible.length > 0 && <nav className="jobs-pagination" aria-label="Audit Case list pagination">
-            <span aria-live="polite">{range} of {visible.length} {visible.length === 1 ? 'audit case' : 'audit cases'}</span>
-            <div className="jobs-pagination-controls">
-              <button type="button" className="button button-light" aria-label="Previous page" disabled={currentPage === 1} onClick={() => goToPage(currentPage - 1)}>Previous</button>
-              <span>Page {currentPage} of {pageCount}</span>
-              <button type="button" className="button button-light" aria-label="Next page" disabled={currentPage === pageCount} onClick={() => goToPage(currentPage + 1)}>Next</button>
-            </div>
-          </nav>}
-          {previewOpen && templatePreview && <NotificationPreview template={templatePreview} onBack={() => setPreviewOpen(false)} />}
-          {runResult && <section className="audit-run-results" aria-labelledby="audit-run-title">
-            <h2 id="audit-run-title">Results: {runResult.auditName}</h2>
-            <p>Run {runResult.runId} · {runResult.rowCount} matching rows{runResult.previewTruncated ? ' · Showing the first 100 rows' : ''}</p>
-            <div className="jobs-table-wrap" role="region" aria-label="Audit result preview" tabIndex={0}>
-              <table className="jobs-table"><thead><tr>{runResult.columns.map(column => <th key={column}>{column}</th>)}</tr></thead>
-                <tbody>{runResult.previewRows.length ? runResult.previewRows.map((row, index) => <tr key={index}>{row.map((value, col) => <td key={col}>{value === null ? '' : String(value)}</td>)}</tr>) : <tr><td colSpan={runResult.columns.length}>No matching rows.</td></tr>}</tbody>
-              </table>
-            </div>
-          </section>}
-        </section>}
-        <footer><span>Copyright © 2026</span><strong>Employer Services Corporation.</strong><span>All rights reserved.</span></footer>
-      </main>
+  return <>
+  {isForm ? <section className="wizard-card audit-form-card" aria-labelledby="audit-form-title">
+    <div className="card-heading"><h2 id="audit-form-title">{title}</h2></div>
+    <AuditCaseForm key={pathname} Select={Select} Emails={Emails} editId={editing ? Number(pathname.split('/').pop()) : undefined} onCancel={dashboard} onSaved={row => { setFilters({}); setNotice(`Audit Case “${row.auditName}” saved successfully.`); dashboard() }} />
+  </section> : <section className="dashboard-card" aria-labelledby="audit-list-title">
+    <div className="dashboard-actions"><h2 id="audit-list-title" className="audit-list-title">Audit Cases</h2>
+      <button type="button" className="button button-primary" disabled={running || notifying} onClick={() => { setNotice(''); navigate('/process-validator/audit-cases/new') }}>Add</button>
+      <button type="button" className="button button-primary" disabled={running || notifying || !selectedRow || status !== 'ready'} onClick={() => { setNotice(''); if (selectedRow) navigate(`/process-validator/audit-cases/edit/${selectedRow.id}`) }}>Edit</button>
+      <button type="button" className="button button-primary" disabled={running || notifying || !selectedRow || status !== 'ready'} aria-busy={running} onClick={() => void runSelected()}>{running ? 'Running…' : 'Run'}</button>
     </div>
-  </div>
+    <div className="audit-notification-actions">
+      <span>Email template</span>
+      <button type="button" className="button button-light" disabled={running || notifying || !selectedRow || status !== 'ready'} onClick={() => void previewNotificationTemplate()}>{notifying ? 'Processing…' : 'Preview Notifications'}</button>
+    </div>
+    {notice && <p className="dashboard-action-message" role="status">{notice}</p>}
+    {error && <div className="dashboard-action-message" role="alert">{error} <button type="button" className="button button-light" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>}
+    <div className="jobs-table-wrap" role="region" aria-label="Audit Cases table" tabIndex={0}><table className="jobs-table audit-table"><caption className="sr-only">Audit Cases</caption>
+      <thead><tr><th scope="col" className="jobs-select-column"><span className="sr-only">Selection</span></th>
+        {columns.map((column, index) => <th scope="col" key={column} aria-sort={sort?.column === index ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'}><div className="table-heading-sort">
+          <button type="button" className="table-sort-button" aria-label={`Sort by ${column}`} onClick={() => { setSelected(null); setPage(1); setSort(current => ({ column: index, direction: current?.column === index && current.direction === 1 ? -1 : 1 })) }}>{column}<span aria-hidden="true"> ↕</span></button>
+          <input aria-label={`Filter ${column}`} value={filters[index] ?? ''} onChange={event => { setFilters(current => ({ ...current, [index]: event.target.value })); setSelected(null); setPage(1) }} />
+        </div></th>)}
+      </tr></thead>
+      <tbody>{status === 'ready' && visible.length ? pageRows.map(row => <tr key={row.id} className={selected === row.id ? 'selected-row' : undefined}>
+        <td className="jobs-select-cell"><input type="checkbox" checked={selected === row.id} aria-label={`Select ${row.auditName}`} onChange={() => setSelected(current => current === row.id ? null : row.id)} /></td>
+        <td><button type="button" className="file-name-link" onClick={() => navigate(`/process-validator/audit-cases/edit/${row.id}`)}>{row.auditName}</button></td>
+        <td>{row.emailSubject}</td><td>{row.frequencyName}</td><td className="table-status">{auditStatus(row.status)}</td>
+      </tr>) : <tr><td colSpan={5} className="audit-empty">{status === 'loading' ? 'Loading Audit Cases…' : status === 'error' ? 'Audit Cases could not be loaded.' : Object.values(filters).some(Boolean) ? 'No matching audit cases.' : 'No audit cases to display.'}</td></tr>}</tbody>
+    </table></div>
+    {status === 'ready' && visible.length > 0 && <nav className="jobs-pagination" aria-label="Audit Case list pagination">
+      <span aria-live="polite">{range} of {visible.length} {visible.length === 1 ? 'audit case' : 'audit cases'}</span>
+      <div className="jobs-pagination-controls">
+        <button type="button" className="button button-light" aria-label="Previous page" disabled={currentPage === 1} onClick={() => goToPage(currentPage - 1)}>Previous</button>
+        <span>Page {currentPage} of {pageCount}</span>
+        <button type="button" className="button button-light" aria-label="Next page" disabled={currentPage === pageCount} onClick={() => goToPage(currentPage + 1)}>Next</button>
+      </div>
+    </nav>}
+    {previewOpen && templatePreview && <NotificationPreview template={templatePreview} onBack={() => setPreviewOpen(false)} />}
+    {runResult && <section className="audit-run-results" aria-labelledby="audit-run-title">
+      <h2 id="audit-run-title">Results: {runResult.auditName}</h2>
+      <p>Run {runResult.runId} · {runResult.rowCount} matching rows{runResult.previewTruncated ? ' · Showing the first 100 rows' : ''}</p>
+      <div className="jobs-table-wrap" role="region" aria-label="Audit result preview" tabIndex={0}>
+        <table className="jobs-table"><thead><tr>{runResult.columns.map(column => <th key={column}>{column}</th>)}</tr></thead>
+          <tbody>{runResult.previewRows.length ? runResult.previewRows.map((row, index) => <tr key={index}>{row.map((value, col) => <td key={col}>{value === null ? '' : String(value)}</td>)}</tr>) : <tr><td colSpan={runResult.columns.length}>No matching rows.</td></tr>}</tbody>
+        </table>
+      </div>
+    </section>}
+  </section>}
+  </>
 }
 
 function AuditCaseForm({ Select, Emails, onCancel, onSaved, editId }: Pick<Controls, 'Select' | 'Emails'> & { onCancel: () => void; onSaved: (row: AuditCase) => void; editId?: number }) {

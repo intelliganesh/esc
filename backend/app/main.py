@@ -14,6 +14,7 @@ configure_error_logging(settings)
 # Configure the file handler before importing database and scheduler modules.
 from app.db import check_database_connection, get_db
 from app.report_scheduler import start_scheduler
+from app.routers.benefits_reconcile import router as benefits_reconcile_router
 from app.routers.retirement_builder import router as retirement_builder_router
 from app.routers.payroll_builder import router as payroll_builder_router
 from app.routers.process_validator import router as process_validator_router
@@ -37,6 +38,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 install_error_handlers(app)
+app.include_router(benefits_reconcile_router, prefix=settings.api_v1_prefix)
 app.include_router(retirement_builder_router, prefix=settings.api_v1_prefix)
 app.include_router(payroll_builder_router, prefix=settings.api_v1_prefix)
 app.include_router(process_validator_router, prefix=settings.api_v1_prefix)
