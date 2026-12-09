@@ -337,10 +337,6 @@
 
 .esc-app-shell > .esc-workspace > .main-content { padding-block-start: 18px; }
 
-@media (max-width: 1100px) {
-  .esc-app-shell > .esc-workspace > .main-content { --content-gutter: 24px; }
-}
-
 @media (max-width: 767px) {
   .esc-app-shell {
     --esc-header-gutter: 12px;
@@ -348,7 +344,7 @@
   }
   .esc-topbar { --esc-header-brand-width: 68px; }
   .esc-user-lockup { gap: 7px; }
-  .esc-app-shell > .esc-workspace > .main-content { --content-gutter: 12px; padding-block-start: 14px; }
+  .esc-app-shell > .esc-workspace > .main-content { padding-block-start: 14px; }
 
   .esc-app-shell .esc-page-heading {
     flex-flow: column;

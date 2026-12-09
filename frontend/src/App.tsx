@@ -14,6 +14,8 @@ import { Nys45Form } from './Nys45Form'
 import { SwipeClockCrosswalk } from './SwipeClockCrosswalk'
 import { AppShell } from './AppShell'
 import { RouteRedirect } from './routing'
+import { selectMenuLayout } from './selectLayout'
+import { TableViewport } from './TableViewport'
 import { navigation, navigationLabel, paths as menuPaths, retirementAddPaths, retirementEditPaths, type BuilderScreen as Screen } from './navigation'
 import {
   configuredFileFormat, conditionValueError, createJobListRequestGuard, displayJobStatus, displayScheduledJobStatus, displayRunTime, emailAddresses, generalFieldErrors, manualRunDateHelp,
@@ -102,11 +104,12 @@ const defaultNewReportSource: ReportSource = 'companyPayroll'
 function screenFromPath(path: string): Screen { if (path === '/retirement-builder') return 'dashboard'; if (path === '/jobs/new' || path === '/jobs/edit/general') return 'general'; if (path === '/jobs/new/schedule' || path === '/jobs/edit/schedule') return 'schedule'; if (path === '/jobs/new/mapping' || path === '/jobs/edit/mapping') return 'mapping'; if (path === '/jobs/new/wage-mappings' || path === '/jobs/edit/wage-mappings') return 'wage-mappings'; if (path === '/jobs/new/subscriptions' || path === '/jobs/edit/subscriptions') return 'subscriptions'; return 'placeholder' }
 
 export function SearchableSelect({
-  options, optionLabels, defaultValue = '', value: controlledValue, onValueChange, ariaLabel, errorId,
+  options, optionLabels, disabledOptions = [], defaultValue = '', value: controlledValue, onValueChange, ariaLabel, errorId,
   clearLabel, allowCustom = false, includeSavedOption = true, canAddCustom, searchPlaceholder, optionsLoading, optionsError, placeholder = placeholderFormat,
 }: {
   options: string[]
   optionLabels?: Record<string, string>
+  disabledOptions?: string[]
   defaultValue?: string
   value?: string
   onValueChange?: (value: string) => void
@@ -137,13 +140,70 @@ export function SearchableSelect({
   const filteredOptions = effectiveOptions.filter((option) => optionLabel(option).toLowerCase().includes(search.toLowerCase()))
   if (customOption) filteredOptions.push(customOption)
   useEffect(() => { const close = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) { setOpen(false); setQuery('') } }; document.addEventListener('mousedown', close); return () => document.removeEventListener('mousedown', close) }, [])
-  useLayoutEffect(() => { if (!open) return undefined; const position = () => { const rect = root.current?.getBoundingClientRect(); if (!rect) return; const width = Math.min(Math.max(rect.width, 320), window.innerWidth - 16); const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)); const availableBelow = window.innerHeight - rect.bottom - 8; const availableAbove = rect.top - 8; const openUp = availableBelow < 340 && availableAbove > availableBelow; const maxHeight = Math.max(150, Math.min(270, openUp ? availableAbove : availableBelow)); setMenuStyle({ position: 'fixed', zIndex: 1000, left, width, maxWidth: 'calc(100vw - 16px)', maxHeight, ...(openUp ? { top: 'auto', bottom: window.innerHeight - rect.top + 5 } : { top: rect.bottom + 5, bottom: 'auto' }) }) }; position(); window.addEventListener('resize', position); window.addEventListener('scroll', position, true); return () => { window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true) } }, [open])
+  useLayoutEffect(() => {
+    if (!open) return
+    const viewport = window.visualViewport
+    const position = () => {
+      const anchor = root.current?.getBoundingClientRect()
+      if (!anchor) return
+      const left = viewport?.offsetLeft ?? 0
+      const top = viewport?.offsetTop ?? 0
+      const layout = selectMenuLayout(anchor, {
+        left,
+        top,
+        right: left + (viewport?.width ?? window.innerWidth),
+        bottom: top + (viewport?.height ?? window.innerHeight),
+      })
+      setMenuStyle({
+        left: layout.left,
+        width: layout.width,
+        maxHeight: layout.maxHeight,
+        top: layout.alignBottom === undefined ? layout.top : 'auto',
+        bottom: layout.alignBottom === undefined ? 'auto' : window.innerHeight - layout.alignBottom,
+      })
+    }
+    position()
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', position, true)
+    viewport?.addEventListener('resize', position)
+    viewport?.addEventListener('scroll', position)
+    return () => {
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', position, true)
+      viewport?.removeEventListener('resize', position)
+      viewport?.removeEventListener('scroll', position)
+    }
+  }, [open])
   useEffect(() => { if (open) menu.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: 'nearest' }) }, [open, activeIndex])
   const closeMenu = (restoreFocus = false) => { setOpen(false); setQuery(''); if (restoreFocus) trigger.current?.focus() }
-  const choose = (option: string, restoreFocus = false) => { if (controlledValue === undefined) setInternalValue(option); onValueChange?.(option); closeMenu(restoreFocus) }
+  const choose = (option: string, restoreFocus = false) => {
+    if (disabledOptions.includes(option)) return
+    if (controlledValue === undefined) setInternalValue(option)
+    onValueChange?.(option)
+    closeMenu(restoreFocus)
+  }
   const openMenu = () => { setQuery(''); setActiveIndex(Math.max(0, effectiveOptions.indexOf(value))); setOpen(true) }
   const onTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => { if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); openMenu() } }
-  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => { if (event.key === 'Escape') { event.preventDefault(); closeMenu(true) } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (filteredOptions.length) setActiveIndex((index) => (index + (event.key === 'ArrowDown' ? 1 : -1) + filteredOptions.length) % filteredOptions.length) } else if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') { event.preventDefault(); const option = filteredOptions[activeIndex]; if (option !== undefined) choose(option, true) } }
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeMenu(true)
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const direction = event.key === 'ArrowDown' ? 1 : -1
+      for (let step = 1; step <= filteredOptions.length; step += 1) {
+        const index = (activeIndex + direction * step + filteredOptions.length) % filteredOptions.length
+        if (!disabledOptions.includes(filteredOptions[index])) {
+          setActiveIndex(index)
+          break
+        }
+      }
+    } else if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') {
+      event.preventDefault()
+      const option = filteredOptions[activeIndex]
+      if (option !== undefined) choose(option, true)
+    }
+  }
   return <span className="searchable-select" ref={root}>
     <button type="button" ref={trigger} className="searchable-select-trigger" aria-haspopup="listbox" aria-expanded={open}
       aria-controls={open ? listId : undefined} aria-label={ariaLabel} aria-invalid={!!errorId} aria-describedby={errorId}
@@ -160,7 +220,7 @@ export function SearchableSelect({
           aria-activedescendant={filteredOptions.length ? `${listId}-${activeIndex}` : undefined} />
         {filteredOptions.length ? filteredOptions.map((option, index) =>
           <button type="button" role="option" id={`${listId}-${index}`} data-active={index === activeIndex}
-            aria-selected={option === value} key={option} onClick={() => choose(option, true)}
+            aria-selected={option === value} key={option} disabled={disabledOptions.includes(option)} onClick={() => choose(option, true)}
             className={`searchable-select-option ${option === value ? 'selected' : ''} ${index === activeIndex ? 'active' : ''}`}>
             {option && option === customOption ? `Use “${option}”` : optionLabel(option)}
           </button>
@@ -895,7 +955,7 @@ function Dashboard({ jobs, status, filters, onFilterChange, onAdd, onEdit, onRun
       </div>}
     </div>}
     {downloadError && <p className="dashboard-action-message" role="alert">{downloadError}</p>}
-    <div className="jobs-table-wrap" ref={tableScroll} role="tabpanel" id={`${tabsId}-panel`}
+    <TableViewport className="jobs-table-wrap" ref={tableScroll} role="tabpanel" id={`${tabsId}-panel`}
       aria-labelledby={`${tabsId}-${jobScope}`} tabIndex={0}>
       <table className="jobs-table">
         <caption className="sr-only">{builder.title} scheduled jobs</caption>
@@ -911,13 +971,13 @@ function Dashboard({ jobs, status, filters, onFilterChange, onAdd, onEdit, onRun
         <tbody>{visibleJobs.length ? visibleJobs.map((job) => <tr key={job.id} className={selectedJobs.includes(job.id) ? 'selected-row' : undefined}>
           <td className="jobs-select-cell"><input type="checkbox" checked={selectedJobs.includes(job.id)} onChange={() => selectJob(job.id)} disabled={running} aria-label={`Select ${job.values[0]}`} /></td>
           {headings.map((_, index) => <td key={index} className={index === 9 ? 'status-cell' : ''}>
-            {index === 0 ? <button type="button" className="file-name-link" onClick={() => onEdit(job.id)}>{valueFor(job, index)}</button> : valueFor(job, index)}
+            {index === 0 ? <button type="button" className="file-name-link" title={valueFor(job, index)} onClick={() => onEdit(job.id)}>{valueFor(job, index)}</button> : valueFor(job, index)}
           </td>)}
         </tr>) : <tr><td className="empty-table" colSpan={headings.length + 1} role={status === 'error' ? 'alert' : undefined}>
           {status === 'error' ? `Unable to load ${builder.title} jobs. Please try again.` : status === 'loading' ? 'Loading…' : 'No matching records found'}
         </td></tr>}</tbody>
       </table>
-    </div>
+    </TableViewport>
     {sortedJobs.length > 0 && <nav className="jobs-pagination" aria-label="Job list pagination">
       <span aria-live="polite">{jobRange} of {sortedJobs.length} {sortedJobs.length === 1 ? 'job' : 'jobs'}</span>
       <div className="jobs-pagination-controls">
@@ -1206,7 +1266,7 @@ function MappingStep({ requiresDefault, includeHeader, rows, fixed, validate, on
           }} aria-label={`Add row to Dataset ${number}`}><Plus aria-hidden="true" size={16} /> Add Row</button>
         </div>
       <div id={`${datasetPanelId}-${number}`} hidden={collapsedDatasets.includes(number)}>
-      <div className="mapping-table-wrap" role="region" aria-label={`Dataset ${number} fields`} tabIndex={0}>
+      <TableViewport className="mapping-table-wrap" role="region" aria-label={`Dataset ${number} fields`} tabIndex={0}>
         <table className="mapping-table">
           <thead><tr>{['Field Name', 'Start Position', 'Length', 'Record Type', 'Default Value', 'Mapping Column', 'Format', 'Action'].map((heading) => <th scope="col" key={heading} className={heading === 'Start Position' || heading === 'Length' ? 'table-quantity' : undefined} title={heading === 'Start Position' ? 'FIXED format only. Zero-based: 0 is the first character of the line.' : undefined}>{heading}</th>)}</tr></thead>
           <tbody>{datasetRows.map((row) => {
@@ -1257,7 +1317,7 @@ function MappingStep({ requiresDefault, includeHeader, rows, fixed, validate, on
             {validate ? <span className="field-error" role="alert">Add at least one dataset mapping.</span> : 'No mappings added.'}
           </td></tr>}</tbody>
         </table>
-      </div>
+      </TableViewport>
       </div>
       </section>)}
     </div>
@@ -1298,13 +1358,13 @@ function SubscriptionsStep({
       <button className="button button-primary" onClick={onAdd}><span className="button-icon"><ToolIcon name="plus" /></span>Add Row</button>
     </div>
     {error && <p className="dashboard-action-message" role="alert" data-save-error tabIndex={-1}><strong>The job was not saved.</strong> {error}</p>}
-    <div className="subscription-table-wrap" role="region" aria-label="Subscriptions table" tabIndex={0}>
+    <TableViewport className="subscription-table-wrap" role="region" aria-label="Subscriptions table" tabIndex={0}>
       <table className="subscription-table">
         <thead><tr><th scope="col">{payroll ? 'Payroll Company' : 'Clients'}</th><th scope="col">Mail</th><th scope="col">Action</th></tr></thead>
         <tbody>{subscriptions.map((subscription, index) => {
           const companyName = subscription.companyId === undefined ? undefined : values.payrollCompanies[subscription.companyId]
           return <tr key={subscription.id}>
-            <td data-label="Client">{payroll ? <>
+            <td data-label={payroll ? 'Payroll Company' : 'Clients'}>{payroll ? <>
               <SearchableSelect options={companyOptions}
                 value={companyName === undefined ? '' : `${subscription.companyId} - ${companyName}`}
                 onValueChange={(value) => {
@@ -1330,7 +1390,7 @@ function SubscriptionsStep({
           </tr>
         })}</tbody>
       </table>
-    </div>
+    </TableViewport>
     <div className="step-footer"><button className="button button-light" onClick={onBack}>Back</button><button className="button button-primary" onClick={onNext ?? onFinish} disabled={saving} aria-busy={saving}>{saving ? 'Saving job…' : onNext ? 'Next: Wage Mappings' : 'Finish'}</button></div>
   </div>
 }
@@ -1391,11 +1451,11 @@ function PayrollSettings({ clientLabels, wageMappings, onWagesChange, subscripti
         <button type="button" className="button button-primary" onClick={() => onWagesChange([...wageMappings, { clientId: clients[0] ?? 0, wageColumn: '', payCode: '', searchWord: '' }])}><Plus aria-hidden="true" size={16} /> Add Row</button>
       </div>
       {!clients.length && <p className="general-field-help">Add a client subscription to configure wage mappings.</p>}
-      <div className="subscription-table-wrap" role="region" aria-label="Wage mapping rows" tabIndex={0}><table className="subscription-table payroll-wage-table">
+      <TableViewport className="subscription-table-wrap" role="region" aria-label="Wage mapping rows" tabIndex={0}><table className="subscription-table payroll-wage-table">
         <thead><tr>{['Client', 'Wage Field', 'Earning Code', 'Search Term', 'Action'].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
         <tbody>{wageMappings.map((row, index) => <PayrollWageRow key={index} row={row} index={index} clients={clients} clientLabels={clientLabels} onChange={(patch) => change(index, patch)} onDelete={() => onWagesChange(wageMappings.filter((_, i) => i !== index))} />)}
           {!wageMappings.length && <tr><td colSpan={5}>No wage mappings configured.</td></tr>}</tbody>
-      </table></div>
+      </table></TableViewport>
     </section>
   </div>
 }
@@ -1588,7 +1648,7 @@ function SettingsTable({ title, description, columns, mappingColumns, comparison
       <div><strong>{title}</strong><span className="settings-section-description">{description}</span></div>
       <button type="button" className="button button-primary" onClick={onAdd}><span className="button-icon"><ToolIcon name="plus" /></span>Add</button>
     </div>
-    <div className="settings-table-wrap" role="region" aria-label={`${title} rows`} tabIndex={0}><table className="settings-table">
+    <TableViewport className="settings-table-wrap" role="region" aria-label={`${title} rows`} tabIndex={0}><table className="settings-table">
       <thead><tr>{columns.map((column) => <th scope="col" key={column} className={column === 'Order By' ? 'table-quantity' : undefined}>{column}</th>)}</tr></thead>
       <tbody>{rows.length ? rows.map((row, rowIndex) => <tr key={rowIndex}>
         {columns.map((column, columnIndex) => {
@@ -1618,6 +1678,6 @@ function SettingsTable({ title, description, columns, mappingColumns, comparison
           </td>
         })}
       </tr>) : <tr><td colSpan={columns.length} className="settings-empty">No items added yet.</td></tr>}</tbody>
-    </table></div>
+    </table></TableViewport>
   </section>
 }

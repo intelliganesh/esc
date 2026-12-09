@@ -33,4 +33,21 @@
   </weekDays>
   <recordTypes><option>Header</option><option>Detail</option><option>Trailer</option></recordTypes>
   <sortDirections><option>ASC</option><option>DESC</option></sortDirections>
+  <benefitsReconciliationTypes>
+    <option value="D" />
+    <option value="L" />
+    <option value="M" />
+    <option value="N" />
+    <option value="O" />
+    <option value="S" />
+    <option value="V" />
+  </benefitsReconciliationTypes>
+  <benefitsReconciliationActions>
+    <option value="NC">Select</option>
+    <option value="W">Write Off</option>
+    <option value="R">Refund</option>
+    <option value="P">Process</option>
+    <option value="A">Premium Adjust</option>
+    <option value="CF">Carry Forward</option>
+  </benefitsReconciliationActions>
 </options>

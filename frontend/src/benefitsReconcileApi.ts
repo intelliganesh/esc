@@ -8,9 +8,29 @@ export type ReconcileFilters = {
 export type ReconcileOptions = {
   years: number[]
   benefitTypes: BenefitOption[]
+  writeBlockedReason?: string | null
+  actions?: ReconcileActionOption[]
 }
 
 export type BenefitOption = { value: string; label: string | null }
+export type ReconcileActionOption = { value: string; label: string; enabled: boolean }
+export type ReconcilePlan = { planId: string; label: string; planType: string | null; payeeId: string | null }
+export type ReconcileEdit = {
+  id: number
+  premium: string | null
+  adjustment: string | null
+  originalPremium: string | null
+  originalAdjustment: string | null
+  action?: string
+  originalAction?: string | null
+}
+export type ReconcileAdd = {
+  year: number
+  month: number
+  plan: Omit<ReconcilePlan, 'label'>
+  premium: string
+}
+
 type WriteAvailability = { writeBlockedReason: string | null }
 export type CarryForwardOptions = ReconcileOptions & WriteAvailability
 export type PremiumLoadOptions = { years: number[]; months: BenefitOption[] } & WriteAvailability
@@ -43,6 +63,24 @@ export function searchReconciliation(filters: ReconcileFilters, signal: AbortSig
     body: JSON.stringify(filters),
     signal,
   }, 'Unable to search Benefits Reconciliation records.')
+}
+
+export function loadReconciliationPlans(filters: ReconcileFilters, signal: AbortSignal) {
+  return benefitsRequest<ReconcilePlan[]>('/reconcile/plans', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(filters), signal,
+  }, 'Unable to load client benefit plans.')
+}
+
+export function saveReconciliationRows(filters: ReconcileFilters, rows: ReconcileEdit[]) {
+  return benefitsRequest<{ status: 'completed' }>('/reconcile/rows', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...filters, rows }),
+  }, 'Unable to save the benefit rows.')
+}
+
+export function addReconciliationRows(filters: ReconcileFilters, rows: ReconcileAdd[]) {
+  return benefitsRequest<{ status: 'completed' }>('/reconcile/rows', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...filters, rows }),
+  }, 'Unable to add the benefit row.')
 }
 
 export function loadCarryForwardOptions(signal: AbortSignal) {

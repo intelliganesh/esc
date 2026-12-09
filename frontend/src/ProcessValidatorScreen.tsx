@@ -1,3 +1,4 @@
+import { TableViewport } from './TableViewport'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { SearchableSelect, EmailTagsInput } from './App'
@@ -107,7 +108,7 @@ export function ProcessValidator({ Select, Emails }: Controls) {
     </div>
     {notice && <p className="dashboard-action-message" role="status">{notice}</p>}
     {error && <div className="dashboard-action-message" role="alert">{error} <button type="button" className="button button-light" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>}
-    <div className="jobs-table-wrap" role="region" aria-label="Audit Cases table" tabIndex={0}><table className="jobs-table audit-table"><caption className="sr-only">Audit Cases</caption>
+    <TableViewport className="jobs-table-wrap" role="region" aria-label="Audit Cases table" tabIndex={0}><table className="jobs-table audit-table"><caption className="sr-only">Audit Cases</caption>
       <thead><tr><th scope="col" className="jobs-select-column"><span className="sr-only">Selection</span></th>
         {columns.map((column, index) => <th scope="col" key={column} aria-sort={sort?.column === index ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'}><div className="table-heading-sort">
           <button type="button" className="table-sort-button" aria-label={`Sort by ${column}`} onClick={() => { setSelected(null); setPage(1); setSort(current => ({ column: index, direction: current?.column === index && current.direction === 1 ? -1 : 1 })) }}>{column}<span aria-hidden="true"> ↕</span></button>
@@ -119,7 +120,7 @@ export function ProcessValidator({ Select, Emails }: Controls) {
         <td><button type="button" className="file-name-link" onClick={() => navigate(`/process-validator/audit-cases/edit/${row.id}`)}>{row.auditName}</button></td>
         <td>{row.emailSubject}</td><td>{row.frequencyName}</td><td className="table-status">{auditStatus(row.status)}</td>
       </tr>) : <tr><td colSpan={5} className="audit-empty">{status === 'loading' ? 'Loading Audit Cases…' : status === 'error' ? 'Audit Cases could not be loaded.' : Object.values(filters).some(Boolean) ? 'No matching audit cases.' : 'No audit cases to display.'}</td></tr>}</tbody>
-    </table></div>
+    </table></TableViewport>
     {status === 'ready' && visible.length > 0 && <nav className="jobs-pagination" aria-label="Audit Case list pagination">
       <span aria-live="polite">{range} of {visible.length} {visible.length === 1 ? 'audit case' : 'audit cases'}</span>
       <div className="jobs-pagination-controls">
@@ -132,11 +133,11 @@ export function ProcessValidator({ Select, Emails }: Controls) {
     {runResult && <section className="audit-run-results" aria-labelledby="audit-run-title">
       <h2 id="audit-run-title">Results: {runResult.auditName}</h2>
       <p>Run {runResult.runId} · {runResult.rowCount} matching rows{runResult.previewTruncated ? ' · Showing the first 100 rows' : ''}</p>
-      <div className="jobs-table-wrap" role="region" aria-label="Audit result preview" tabIndex={0}>
+      <TableViewport className="jobs-table-wrap" role="region" aria-label="Audit result preview" tabIndex={0}>
         <table className="jobs-table"><thead><tr>{runResult.columns.map(column => <th key={column}>{column}</th>)}</tr></thead>
           <tbody>{runResult.previewRows.length ? runResult.previewRows.map((row, index) => <tr key={index}>{row.map((value, col) => <td key={col}>{value === null ? '' : String(value)}</td>)}</tr>) : <tr><td colSpan={runResult.columns.length}>No matching rows.</td></tr>}</tbody>
         </table>
-      </div>
+      </TableViewport>
     </section>}
   </section>}
   </>

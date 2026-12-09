@@ -1,3 +1,4 @@
+import { TableViewport } from './TableViewport'
 import { useRef, useState } from 'react'
 import { Plus, Save, Trash2 } from 'lucide-react'
 
@@ -18,7 +19,7 @@ export function SwipeClockCrosswalk() {
 
   return <section className="wizard-card utility-card" aria-labelledby="swipe-crosswalk-title">
     <div className="card-heading"><h2 id="swipe-crosswalk-title">Update Client Crosswalk</h2></div>
-    <div className="jobs-table-wrap crosswalk-table-wrap" role="region" aria-label="Client crosswalk" tabIndex={0}>
+    <TableViewport className="jobs-table-wrap crosswalk-table-wrap" role="region" aria-label="Client crosswalk" tabIndex={0}>
       <table className="jobs-table crosswalk-table">
         <thead><tr>
           <th scope="col" className="table-quantity">#</th>
@@ -41,7 +42,7 @@ export function SwipeClockCrosswalk() {
           </tr>)}
         </tbody>
       </table>
-    </div>
+    </TableViewport>
     <div className="step-footer utility-actions">
       <button type="button" className="button button-primary" onClick={addRow}>
         <span className="button-icon"><Plus aria-hidden="true" /></span>Add New Row

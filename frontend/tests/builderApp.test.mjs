@@ -15,7 +15,9 @@ const vite = await createServer({
   server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom',
 })
 const { default: App, SaveConfirmation } = await vite.ssrLoadModule('/src/App.tsx')
+const { EmployeeBenefitsResults } = await vite.ssrLoadModule('/src/BenefitsReconcile.tsx')
 const { canonicalPathname } = await vite.ssrLoadModule('/src/routing.tsx')
+const { selectMenuLayout } = await vite.ssrLoadModule('/src/selectLayout.ts')
 after(async () => { await vite.close(); await rm(cacheDir, { recursive: true, force: true }) })
 
 function render(path, drafts = {}, width = 1400, sidebarPreference = null) {
@@ -65,6 +67,24 @@ test('path normalization removes only trailing separators and keeps root and rou
     assert.equal(canonicalPathname(input), expected)
     assert.equal(canonicalPathname(expected), expected)
   }
+})
+
+test('select positioning uses the space available when both sides are short', () => {
+  const viewport = { left: 30, top: 50, right: 350, bottom: 263 }
+  const menu = selectMenuLayout({ left: 280, top: 155, right: 350, bottom: 201 }, viewport)
+  assert.equal(menu.alignBottom, 150)
+  assert.equal(menu.maxHeight, 92)
+  assert.equal(menu.top, 58)
+  assert.equal(menu.left, 38)
+  assert.equal(menu.width, 304)
+})
+
+test('select positioning leaves a gap below an anchor near the top edge', () => {
+  const menu = selectMenuLayout(
+    { left: 6, top: 4, right: 220, bottom: 50 },
+    { left: 0, top: 0, right: 320, bottom: 568 },
+  )
+  assert.deepEqual(menu, { left: 8, width: 304, maxHeight: 270, top: 55, alignBottom: undefined })
 })
 
 test('payroll navigation opens its dashboard with the same job controls', () => {
@@ -161,6 +181,55 @@ test('workflow breadcrumbs link to the matching list and keep wizard step semant
     assert.doesNotMatch(trail, /aria-current="step"/)
     if (path.includes('/jobs/')) assert.match(html, /aria-label="Job setup steps".*?aria-current="step"/)
   }
+})
+
+test('Employee Benefits renders the displayed columns and totals from the result payload', () => {
+  const html = renderToString(React.createElement(EmployeeBenefitsResults, {
+    Select: ({ options, optionLabels, ariaLabel, disabledOptions }) => React.createElement('select', { 'aria-label': ariaLabel },
+      options.map((option) => React.createElement('option', { key: option, disabled: disabledOptions.includes(option) }, optionLabels[option]))),
+    filters: { clientId: '1', employeeId: 'FIX-01', year: 2026, benefitType: 'DEMO' },
+    years: [2026],
+    writeBlockedReason: null,
+    onReload: async () => {},
+    onCancel: () => {},
+    actionOptions: [
+      { value: 'NC', label: 'Select', enabled: true },
+      { value: 'W', label: 'Write Off', enabled: true },
+      { value: 'R', label: 'Refund', enabled: true },
+      { value: 'P', label: 'Process', enabled: true },
+      { value: 'A', label: 'Premium Adjust', enabled: true },
+      { value: 'CF', label: 'Carry Forward', enabled: true },
+    ],
+    results: {
+      columns: ['PREM_PEO_AMT', 'NET_AMT', 'EE_ID', 'BEN_PLAN_ID', 'BEN_MONTH', 'ID'],
+      rows: [['0.10', '-0.01', 'FIX-01', 'DEMO-PLAN', 'May', 1], ['0.20', '-0.02', 'FIX-01', 'DEMO-PLAN', 'April', 2]],
+    },
+  }))
+  assert.match(html, /<h2[^>]*>Employee Benefits<\/h2>/)
+  assert.match(html, /<td>May<\/td><td>FIX-01<\/td><td><\/td><td>DEMO-PLAN<\/td>/)
+  assert.match(html, /<tfoot><tr><th scope="row" colSpan="7">Total<\/th>.*?>0\.30<\/td>.*?>-0\.03<\/td>.*?<\/tfoot>/)
+  assert.match(html, /<option>Carry Forward<\/option>/)
+  assert.match(html, /<option>Write Off<\/option><option>Refund<\/option><option>Process<\/option><option>Premium Adjust<\/option>/)
+  assert.match(html, /<button[^>]*disabled=""[^>]*>Save<\/button>/)
+  assert.match(html, /<button(?=[^>]*>Cancel<\/button>)(?![^>]*disabled)[^>]*>/)
+})
+
+test('an empty Benefits search keeps the table headings and five zero totals', () => {
+  const html = renderToString(React.createElement(EmployeeBenefitsResults, {
+    Select: () => null,
+    filters: { clientId: '1', employeeId: 'FIX-01', year: 2025, benefitType: 'D' },
+    years: [2025],
+    results: { columns: [], rows: [] },
+    writeBlockedReason: null,
+    onReload: async () => {},
+    onCancel: () => {},
+    actionOptions: [],
+  }))
+  assert.match(html, /<th scope="col">Year<\/th>/)
+  assert.match(html, /<th scope="col">Actions<\/th>/)
+  assert.equal(html.match(/>0\.00<\/td>/g)?.length, 5)
+  assert.match(html, /<button[^>]*>Add<\/button>/)
+  assert.doesNotMatch(html, /<button[^>]*>Save<\/button>/)
 })
 
 test('Benefits process cards start with the named form content instead of repeating the page heading', () => {

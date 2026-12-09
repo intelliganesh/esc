@@ -36,7 +36,9 @@ class Settings(BaseSettings):
     scheduler_workers_per_module: int = Field(2, ge=1, le=4)
     scheduler_db_timeout_seconds: int = Field(30, ge=1, le=300)
     benefits_local_writes_enabled: bool = False
+    benefits_reconciliation_writes_enabled: bool | None = None
     benefits_premium_load_user: str = ""
+    benefits_reconciliation_user: str = ""
     scheduler_mail_max_attempts: int = Field(3, ge=1, le=5)
     scheduler_mail_retry_seconds: int = Field(60, ge=30, le=3600)
     process_validator_schedule_time: str | None = None
