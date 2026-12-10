@@ -13,7 +13,14 @@ type Props = {
 const optionLabels = (options: BenefitOption[]) =>
   Object.fromEntries(options.map(({ value, label }) => [value, label || value]))
 
-const validThreshold = /^[ \t]*[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[ \t]*$/
+const validThreshold = /^(?:[0-9]{1,17}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})$/
+
+export function premiumLoadMessage(affectedRows: number | null | undefined) {
+  if (affectedRows === 0) return 'No premium rows were added for the selected period and plan type.'
+  if (affectedRows === 1) return 'Premium Load added 1 row.'
+  if (affectedRows != null) return `Premium Load added ${affectedRows} rows.`
+  return 'Premium Load finished. Check Benefits Reconciliation to verify any changes.'
+}
 
 export function BenefitsProcessScreen({ premium, Select }: Props) {
   const [options, setOptions] = useState<CarryForwardOptions | PremiumLoadOptions | null>(null)
@@ -40,7 +47,8 @@ export function BenefitsProcessScreen({ premium, Select }: Props) {
   const loadingOptions = !options && !optionsError
   const loadingPlans = readyForPlans && !planTypes && !planError
   const writeBlockedReason = options?.writeBlockedReason
-  const thresholdValid = threshold.length <= 20 && validThreshold.test(threshold)
+  const normalizedThreshold = threshold.replace(/^[ \t]+|[ \t]+$/g, '')
+  const thresholdValid = threshold.length <= 20 && validThreshold.test(normalizedThreshold) && !/[\r\n]/.test(threshold)
   const canSubmit = writeBlockedReason === null && !!year && planOptions.some(({ value }) => value === plan) &&
     (premium ? !!month && !loadingPlans : thresholdValid)
 
@@ -91,12 +99,12 @@ export function BenefitsProcessScreen({ premium, Select }: Props) {
     setSuccess('')
     try {
       if (premium) {
-        await submitPremiumLoad({ year: Number(year), month: Number(month), planType: plan, overrideData: override })
-        setSuccess('Premium Load completed.')
+        const result = await submitPremiumLoad({ year: Number(year), month: Number(month), planType: plan, overrideData: override })
+        setSuccess(premiumLoadMessage(result.affectedRows))
         resetPlanLookup()
         setPlanAttempt((attempt) => attempt + 1)
       } else {
-        await submitCarryForward({ year: Number(year), planCategory: plan, thresholdAmount: threshold })
+        await submitCarryForward({ year: Number(year), planCategory: plan, thresholdAmount: normalizedThreshold })
         setSuccess('Process Carry Forward completed.')
       }
     } catch (error) {
@@ -138,11 +146,14 @@ export function BenefitsProcessScreen({ premium, Select }: Props) {
             setOverride(event.target.checked)
           }} /> Override Data
         </label> : <label className="general-field">
-          <span>Threshold Amount <span aria-hidden="true">*</span></span>
+          <span id="carry-threshold-label">Threshold Amount <span aria-hidden="true">*</span></span>
           <input name="thresholdAmount" inputMode="decimal" maxLength={20} required value={threshold}
+            aria-labelledby="carry-threshold-label"
             aria-invalid={!!threshold && !thresholdValid}
+            aria-describedby={threshold && !thresholdValid ? 'carry-threshold-help carry-threshold-error' : 'carry-threshold-help'}
             onChange={(event) => setThreshold(event.target.value)} />
-          {threshold && !thresholdValid && <span className="field-error">Enter a decimal threshold amount.</span>}
+          <span id="carry-threshold-help" className="general-field-help">The current Carry Forward procedure ignores this amount.</span>
+          {threshold && !thresholdValid && <span id="carry-threshold-error" className="field-error">Enter a nonnegative threshold amount with up to two decimal places.</span>}
         </label>}
         {loadingOptions && <p className="general-field-help" role="status">Loading form options…</p>}
         {optionsError && <p className="field-error" role="alert">{optionsError}{' '}

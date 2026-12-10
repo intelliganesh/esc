@@ -62,7 +62,7 @@ _premium_load_call = (
     "EXEC [Syd].[dbo].[LOAD_PREMIUM_DATA_UPD] @BEN_CLASS=?, @IN_YEAR=?, @IN_MONTH=?, @IN_FLAG=?, @IN_USER=?"
 )
 _write_lock = Lock()
-_amount = re.compile(r"[ \t]*[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[ \t]*")
+_threshold_amount = re.compile(r"(?:[0-9]{1,17}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})")
 
 
 class ReconcileSearch(BaseModel):
@@ -153,9 +153,10 @@ class CarryForwardInput(BaseModel):
     @field_validator("thresholdAmount")
     @classmethod
     def valid_amount(cls, value: str) -> str:
-        if not _amount.fullmatch(value):
-            raise ValueError("Enter a decimal threshold amount.")
-        return value
+        normalized = value.strip(" \t")
+        if not _threshold_amount.fullmatch(normalized):
+            raise ValueError("Enter a nonnegative threshold amount with up to two decimal places.")
+        return normalized
 
 
 class PremiumLoadInput(BaseModel):
@@ -212,7 +213,7 @@ def _reconcile_write_blocked_reason() -> str | None:
 
 def _execute_benefits_procedure(
     statement: str, params: tuple, error_message: str, *, normal_load: PremiumLoadInput | None = None,
-) -> None:
+) -> int | None:
     if not _write_lock.acquire(blocking=False):
         raise HTTPException(409, "A Benefits operation is already processing.")
     try:
@@ -234,9 +235,18 @@ def _execute_benefits_procedure(
                     )
             with database_cursor(connection, timeout, driver_cursor=True) as cursor:
                 cursor.execute(statement, *params)
-                # Surface errors in trailing statements before the transaction commits.
-                while cursor.nextset():
-                    pass
+                # Normal Load has one INSERT. An unavailable or ambiguous
+                # driver row count cannot confirm whether it inserted rows.
+                counts: set[int] = set()
+                while True:
+                    if normal_load is not None:
+                        row_count = cursor.rowcount
+                        if row_count >= 0:
+                            counts.add(row_count)
+                    # Surface trailing SQL errors before committing.
+                    if not cursor.nextset():
+                        break
+            return counts.pop() if len(counts) == 1 else None
     except (SQLAlchemyError, OdbcError):
         raise HTTPException(500, error_message) from None
     finally:
@@ -318,13 +328,13 @@ def submit_premium_load(payload: PremiumLoadInput, response: Response):
     if identity is None:
         raise HTTPException(503, "Premium Load requires an approved server-side user identity.")
     response.headers["Cache-Control"] = "no-store"
-    _execute_benefits_procedure(
+    affected_rows = _execute_benefits_procedure(
         _premium_load_call,
         (payload.planType, payload.year, payload.month, "Y" if payload.overrideData else "N", identity),
         "Premium Load did not confirm completion.",
         normal_load=None if payload.overrideData else payload,
     )
-    return {"status": "completed", **payload.model_dump()}
+    return {"status": "completed", **payload.model_dump(), "affectedRows": affected_rows}
 
 
 @router.get("/premium-load/plan-types")

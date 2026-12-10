@@ -46,6 +46,7 @@ type ResultsProps = Controls & {
   years: number[]
   benefitLabel?: string | null
   actionOptions: ReconcileActionOption[]
+  filtersStale?: boolean
   writeBlockedReason?: string | null
   onReload?: () => Promise<void>
   onCancel: () => void
@@ -61,7 +62,7 @@ const months = Array.from({ length: 12 }, (_, index) => ({
 const monthValues = months.map(({ value }) => value)
 const monthLabels = Object.fromEntries(months.map(({ value, label }) => [value, label]))
 
-export function EmployeeBenefitsResults({ results, Select, filters, years, benefitLabel, actionOptions, writeBlockedReason, onReload, onCancel }: ResultsProps) {
+export function EmployeeBenefitsResults({ results, Select, filters, years, benefitLabel, actionOptions, filtersStale = false, writeBlockedReason, onReload, onCancel }: ResultsProps) {
   const [edits, setEdits] = useState<Record<number, RowDraft>>({})
   const [add, setAdd] = useState<(typeof emptyAdd)[] | null>(null)
   const [plans, setPlans] = useState<ReconcilePlan[]>([])
@@ -72,7 +73,7 @@ export function EmployeeBenefitsResults({ results, Select, filters, years, benef
   const pending = useRef(false)
   const loadingPlans = useRef<AbortController | null>(null)
   useEffect(() => () => loadingPlans.current?.abort(), [])
-  const canWrite = Boolean(filters && onReload && writeBlockedReason === null)
+  const canWrite = Boolean(filters && onReload && writeBlockedReason === null && !filtersStale)
   const indexes = new Map(results.columns.map((column, index) => [column.toUpperCase(), index]))
   const readCell = (row: ReconcileResults['rows'][number], key: string) => row[indexes.get(key) ?? -1]
   const originalRow = (row: ReconcileResults['rows'][number]): RowDraft => ({
@@ -131,7 +132,7 @@ export function EmployeeBenefitsResults({ results, Select, filters, years, benef
   }
 
   async function openAdd() {
-    if (!filters || pending.current) return
+    if (!canWrite || !filters || pending.current) return
     pending.current = true
     setBusy(true)
     setError('')
@@ -159,7 +160,7 @@ export function EmployeeBenefitsResults({ results, Select, filters, years, benef
   }
 
   async function save() {
-    if (!filters || !onReload || pending.current) return
+    if (!canWrite || !filters || !onReload || pending.current) return
     const updates: ReconcileEdit[] = []
     const editedIds = new Set<number>()
     for (const row of results.rows) {
@@ -240,8 +241,11 @@ export function EmployeeBenefitsResults({ results, Select, filters, years, benef
     </div>
     {error && <p className="dashboard-action-message" role="alert">{error}</p>}
     {notice && <p className="dashboard-action-message" role="status">{notice}</p>}
-    {hasResults && writeBlockedReason && <p className="reconcile-empty-results">{writeBlockedReason}</p>}
-    {add && hasResults && <fieldset className="control-fieldset reconcile-add-form" aria-labelledby="reconcile-add-row-title" disabled={busy}>
+    {filtersStale && filters && <p className="reconcile-empty-results" role="status">
+      These results are for client {filters.clientId}, employee {filters.employeeId}, {filters.year}, {benefitLabel || filters.benefitType}. Search again to use the current filters.
+    </p>}
+    {writeBlockedReason && <p className="reconcile-empty-results">{writeBlockedReason}</p>}
+    {add && hasResults && <fieldset className="control-fieldset reconcile-add-form" aria-labelledby="reconcile-add-row-title" disabled={busy || filtersStale}>
       <div className="general-form-content reconcile-single-add">
         <div className="general-section-heading"><h3 id="reconcile-add-row-title">Add benefit row</h3></div>
         <div className="general-fields reconcile-single-add-fields">
@@ -264,7 +268,7 @@ export function EmployeeBenefitsResults({ results, Select, filters, years, benef
         </div>
       </div>
     </fieldset>}
-    {add && !hasResults && filters ? <fieldset className="control-fieldset reconcile-add-form" aria-labelledby="reconcile-results-title" disabled={busy}>
+    {add && !hasResults && filters ? <fieldset className="control-fieldset reconcile-add-form" aria-labelledby="reconcile-results-title" disabled={busy || filtersStale}>
       <TableViewport className="jobs-table-wrap" role="region" aria-label="New employee benefit rows" tabIndex={0}>
         <table className="jobs-table reconcile-add-table">
           <thead><tr>{addColumns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
@@ -310,7 +314,7 @@ export function EmployeeBenefitsResults({ results, Select, filters, years, benef
           {resultColumns.map(({ key, label, amount }) => <th scope="col" key={key} className={amount ? 'table-quantity' : undefined}>{label}</th>)}
           <th scope="col">Actions</th>
         </tr></thead>
-        <tbody>{rows.map((row, index) => {
+        <tbody>{!hasResults && <tr><td colSpan={resultColumns.length + 1}>No matching reconciliation records.</td></tr>}{rows.map((row, index) => {
           const source = results.rows[index]
           const id = Number(readCell(source, 'ID'))
           const original = originalRow(source)
@@ -353,6 +357,8 @@ export function BenefitsReconcile({ Select }: Controls) {
   const [options, setOptions] = useState<ReconcileOptions | null>(null)
   const [optionsError, setOptionsError] = useState('')
   const [optionsAttempt, setOptionsAttempt] = useState(0)
+  const [clientIdValue, setClientIdValue] = useState('')
+  const [employeeIdValue, setEmployeeIdValue] = useState('')
   const [year, setYear] = useState('')
   const [benefitType, setBenefitType] = useState('')
   const [results, setResults] = useState<{ data: ReconcileResults; filters: ReconcileFilters } | null>(null)
@@ -361,6 +367,9 @@ export function BenefitsReconcile({ Select }: Controls) {
   const searchForm = useRef<HTMLFormElement>(null)
   const clientIdInput = useRef<HTMLInputElement>(null)
   const pendingSearch = useRef<AbortController | null>(null)
+  const applied = results?.filters
+  const filtersStale = !!applied && (applied.clientId !== clientIdValue.trim() || applied.employeeId !== employeeIdValue.trim() ||
+    String(applied.year) !== year || applied.benefitType !== benefitType)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -408,6 +417,8 @@ export function BenefitsReconcile({ Select }: Controls) {
 
   function resetSearch() {
     searchForm.current?.reset()
+    setClientIdValue('')
+    setEmployeeIdValue('')
     setYear('')
     setBenefitType('')
     setSearchError('')
@@ -420,8 +431,10 @@ export function BenefitsReconcile({ Select }: Controls) {
     <div className="card-heading"><h2 id="reconcile-search-title">Search</h2></div>
     <form ref={searchForm} className="general-form-content reconcile-search-form" onSubmit={submitSearch}>
       <div className="general-fields reconcile-search-fields">
-        <label className="general-field">Client ID<input ref={clientIdInput} name="clientId" placeholder="Client ID" inputMode="numeric" pattern="[0-9]+" maxLength={19} required /></label>
-        <label className="general-field">Employee ID<input name="employeeId" placeholder="Employee ID" maxLength={255} required /></label>
+        <label className="general-field">Client ID<input ref={clientIdInput} name="clientId" placeholder="Client ID" inputMode="numeric" pattern="[0-9]+" maxLength={19} required
+          value={clientIdValue} onChange={(event) => setClientIdValue(event.target.value)} /></label>
+        <label className="general-field">Employee ID<input name="employeeId" placeholder="Employee ID" maxLength={255} required
+          value={employeeIdValue} onChange={(event) => setEmployeeIdValue(event.target.value)} /></label>
         <div className="general-field">
           <span>Year</span>
           <Select ariaLabel="Year" placeholder="Select Year" options={options?.years.map(String) ?? []}
@@ -447,7 +460,7 @@ export function BenefitsReconcile({ Select }: Controls) {
   {searching && <p className="general-field-help" role="status">Searching for matching records…</p>}
   {results && <EmployeeBenefitsResults results={results.data} filters={results.filters} Select={Select}
     years={options?.years ?? []} benefitLabel={options?.benefitTypes.find(({ value }) => value === results.filters.benefitType)?.label}
-    actionOptions={options?.actions ?? []} writeBlockedReason={options?.writeBlockedReason}
+    actionOptions={options?.actions ?? []} filtersStale={filtersStale} writeBlockedReason={options?.writeBlockedReason}
     onReload={() => reloadResults(results.filters)} onCancel={resetSearch} />}
   </>
 }

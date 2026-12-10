@@ -16,6 +16,7 @@ const vite = await createServer({
 })
 const { default: App, SaveConfirmation } = await vite.ssrLoadModule('/src/App.tsx')
 const { EmployeeBenefitsResults } = await vite.ssrLoadModule('/src/BenefitsReconcile.tsx')
+const { premiumLoadMessage } = await vite.ssrLoadModule('/src/BenefitsProcessScreen.tsx')
 const { canonicalPathname } = await vite.ssrLoadModule('/src/routing.tsx')
 const { selectMenuLayout } = await vite.ssrLoadModule('/src/selectLayout.ts')
 after(async () => { await vite.close(); await rm(cacheDir, { recursive: true, force: true }) })
@@ -228,8 +229,35 @@ test('an empty Benefits search keeps the table headings and five zero totals', (
   assert.match(html, /<th scope="col">Year<\/th>/)
   assert.match(html, /<th scope="col">Actions<\/th>/)
   assert.equal(html.match(/>0\.00<\/td>/g)?.length, 5)
+  assert.match(html, /No matching reconciliation records\./)
   assert.match(html, /<button[^>]*>Add<\/button>/)
   assert.doesNotMatch(html, /<button[^>]*>Save<\/button>/)
+})
+
+test('stale Reconciliation results identify applied filters and prevent row edits', () => {
+  const html = renderToString(React.createElement(EmployeeBenefitsResults, {
+    Select: () => React.createElement('select'),
+    filters: { clientId: '1', employeeId: 'FIX-01', year: 2025, benefitType: 'D' },
+    filtersStale: true,
+    benefitLabel: 'Long Term Disability',
+    results: { columns: ['ID', 'PREM_PEO_AMT'], rows: [[1, '25.00']] },
+    years: [2025],
+    writeBlockedReason: null,
+    onReload: async () => {},
+    onCancel: () => {},
+    actionOptions: [{ value: 'NC', label: 'Select', enabled: true }],
+  }))
+  assert.match(html.replaceAll('<!-- -->', ''), /client 1, employee FIX-01, 2025, Long Term Disability/)
+  assert.match(html, /<button[^>]*disabled=""[^>]*>Add<\/button>/)
+  assert.doesNotMatch(html, /<input|<select/)
+})
+
+test('Premium Load distinguishes zero, verified inserts, and unknown changes', () => {
+  assert.match(premiumLoadMessage(0), /No premium rows were added/)
+  assert.equal(premiumLoadMessage(1), 'Premium Load added 1 row.')
+  assert.equal(premiumLoadMessage(3), 'Premium Load added 3 rows.')
+  assert.match(premiumLoadMessage(null), /verify any changes/)
+  assert.match(premiumLoadMessage(undefined), /verify any changes/)
 })
 
 test('Benefits process cards start with the named form content instead of repeating the page heading', () => {
@@ -242,6 +270,7 @@ test('Benefits process cards start with the named form content instead of repeat
     assert.ok(html.includes(`class="wizard-card benefits-process-card" aria-label="${title}"><form`), path)
     assert.doesNotMatch(html, /class="card-heading"/, path)
     assert.ok(html.includes(`>${action}</button>`), path)
+    if (path.endsWith('carry-forward')) assert.match(html, /procedure ignores this amount/)
   }
 })
 

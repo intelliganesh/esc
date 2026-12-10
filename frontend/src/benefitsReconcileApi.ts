@@ -97,12 +97,13 @@ export function loadPremiumPlanTypes(year: string, month: string, override: bool
 }
 
 async function submitBenefitsOperation(path: string, payload: CarryForwardInput | PremiumLoadInput, fallback: string) {
-  const result = await benefitsRequest<{ status: 'completed' }>(path, {
+  const result = await benefitsRequest<{ status: 'completed'; affectedRows?: number | null }>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   }, fallback)
   if (result?.status !== 'completed') throw new Error(fallback)
+  return result
 }
 
 export function submitCarryForward(payload: CarryForwardInput) {

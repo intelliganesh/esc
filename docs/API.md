@@ -37,6 +37,22 @@ Payroll options include `wageColumns` from mapping catalog rows whose `ApplyGrou
 
 Source references: [Payroll routes/models](../backend/app/routers/payroll_builder.py), [Retirement routes/models](../backend/app/routers/retirement_builder.py), [FastAPI registration](../backend/app/main.py). Run results and validation details must be checked against those models; this prose is not a full generated OpenAPI schema.
 
+## Benefits QA remediation
+
+| Finding | Application behavior |
+| --- | --- |
+| BEN-RC-02 | Reconciliation shows the applied filters when the search inputs change. Add, Save, and row edits are unavailable until the displayed results match the inputs again. |
+| BEN-RC-03 | Reconciliation shows an explicit no-match message in the empty grid and preserves the read-only notice. |
+| BEN-CF-05 | `POST /api/v1/benefits/carry-forward` accepts a nonnegative decimal string with up to 17 integer digits, two fractional digits, and 20 input characters. Browser and API validation agree. The form explains that the stored procedure ignores the value. |
+| BEN-PL-02 | `POST /api/v1/benefits/premium-load` returns nullable `affectedRows` with its existing completion status. Normal Load has one INSERT, so a consistent driver count of zero is displayed as zero. Unknown or conflicting counts and Override runs have no reliable insert count and the UI asks users to verify changes in Reconciliation. |
+
+### Open findings
+
+- **BEN-CF-01, BEN-CF-02, BEN-CF-03, BEN-CF-04:** The fixed Carry Forward procedure selects a January 2022 voucher period, can count the same voucher aggregate more than once, can delete manually marked CF rows, and ignores the threshold. Redefining those rules in the application could diverge from the stored procedure and change financial amounts or which records survive. The threshold notice addresses the UI expectation only.
+- **BEN-RC-01:** The fixed voucher view can multiply contributions when multiple arrears rows match. The app has no trusted contribution total to use in its place. The database logic requires DBA review.
+- **BEN-PL-01, BEN-PL-03:** The fixed category check treats one reconciliation row as a loaded period. Override uses a different write path whose deletion predicate can affect still-eligible plans. Allowing a partial period to bypass the normal check could duplicate rows, and sending those runs through Override could delete rows. Both remain DBA findings.
+- **BEN-X-01:** Demo sign-in does not supply a verifiable server-side identity or client entitlement. Authentication requires the approved identity source and authorization model. A browser flag, CORS rule, or audit username would not protect the endpoint. The current search API remains unprotected by application-level authentication.
+
 ## Process Validator UI-only status
 
 The Process Validator listing and nine-field Add/Edit layouts now exist in the

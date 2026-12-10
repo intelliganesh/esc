@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException, Response
+from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.routers import benefits_reconcile as api
@@ -19,6 +20,7 @@ class PremiumLoadTest(unittest.TestCase):
         self.connection = self.transaction.__enter__.return_value
         self.query = self.connection.execute
         self.cursor = MagicMock()
+        self.cursor.rowcount = 1
         self.cursor.nextset.return_value = None
         settings = SimpleNamespace(
             benefits_local_writes_enabled=True,
@@ -43,7 +45,7 @@ class PremiumLoadTest(unittest.TestCase):
     def test_normal_load_uses_catalog_and_procedure_in_one_transaction(self):
         self.query.return_value.scalars.return_value.all.return_value = ["DEMO"]
 
-        self.assertEqual(self.submit()["status"], "completed")
+        self.assertEqual(self.submit()["affectedRows"], 1)
 
         self.lookup_engine.execution_options.assert_called_once_with(isolation_level="SERIALIZABLE")
         self.query.assert_called_once_with(api._plan_types_statement, {
@@ -68,11 +70,52 @@ class PremiumLoadTest(unittest.TestCase):
         self.open_cursor.assert_not_called()
 
     def test_override_uses_existing_procedure_path(self):
-        self.assertEqual(self.submit(override=True)["status"], "completed")
+        self.assertIsNone(self.submit(override=True)["affectedRows"])
 
         self.lookup_engine.execution_options.assert_not_called()
         self.engine.begin.assert_called_once_with()
         self.cursor.execute.assert_called_once_with(api._premium_load_call, "DEMO", 2026, 8, "Y", "SYNTHETIC-TEST")
+
+    def test_normal_load_distinguishes_zero_from_unknown(self):
+        self.query.return_value.scalars.return_value.all.return_value = ["DEMO"]
+        for reported, expected in ((0, 0), (-1, None)):
+            with self.subTest(reported=reported):
+                self.cursor.rowcount = reported
+                self.assertEqual(self.submit()["affectedRows"], expected)
+
+    def test_trailing_procedure_error_prevents_success(self):
+        self.query.return_value.scalars.return_value.all.return_value = ["DEMO"]
+        self.cursor.nextset.side_effect = SQLAlchemyError("late SQL failure")
+        with self.assertRaises(HTTPException) as error:
+            self.submit()
+        self.assertEqual(error.exception.status_code, 500)
+        self.assertIs(self.transaction.__exit__.call_args.args[0], SQLAlchemyError)
+
+    def test_conflicting_driver_counts_are_not_reported_as_inserts(self):
+        self.query.return_value.scalars.return_value.all.return_value = ["DEMO"]
+
+        def advance_to_another_count():
+            self.cursor.rowcount = 2
+            self.cursor.nextset.side_effect = None
+            return True
+
+        self.cursor.nextset.side_effect = advance_to_another_count
+        self.assertIsNone(self.submit()["affectedRows"])
+
+    def test_carry_forward_validates_money_and_preserves_procedure_parameters(self):
+        self.cursor.rowcount = 99
+
+        def parse(value):
+            return api.CarryForwardInput(year=2022, planCategory="D", thresholdAmount=value)
+
+        for invalid in ("", "-1", "30.001", "99999999999999999999", "1e3", "1,000", "0\n"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
+                parse(invalid)
+        for valid in ("0", "30.00", ".50", " \t30.00 "):
+            with self.subTest(valid=valid):
+                self.assertEqual(parse(valid).thresholdAmount, valid.strip())
+        self.assertEqual(api.submit_carry_forward(parse("30.00"), Response())["status"], "completed")
+        self.cursor.execute.assert_called_once_with(api._carry_forward_call, 2022, "D", "30.00")
 
     def test_calendar_options_cover_all_months_and_years_through_next_year(self):
         with patch.object(api, "date") as calendar_date:
